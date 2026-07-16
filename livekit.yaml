@@ -1,7 +1,6 @@
 port: 7880
 rtc:
-  port_range_start: 0
-  port_range_end: 0
+  tcp_port: 0
   node_ip: 127.0.0.1
   use_external_ip: false
 audio:

@@ -7,11 +7,6 @@ RUN apk add --no-cache \
     supervisor \
     curl
 
-# LiveKit server (pre-downloaded binary)
-COPY livekit/livekit.tar.gz /tmp/livekit.tar.gz
-RUN tar xzf /tmp/livekit.tar.gz -C /usr/local/bin livekit-server \
-    && rm /tmp/livekit.tar.gz
-
 # Auth server
 COPY server/ /app/server/
 WORKDIR /app/server
@@ -22,7 +17,6 @@ COPY client/dist/ /usr/share/nginx/html/
 
 # Configs
 COPY nginx/nginx.conf /etc/nginx/http.d/default.conf
-COPY livekit.yaml /etc/livekit.yaml
 COPY supervisord.conf /etc/supervisord.conf
 
 EXPOSE 443

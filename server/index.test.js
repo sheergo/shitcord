@@ -1,9 +1,6 @@
 const request = require('supertest');
 
 // Set env before requiring the server
-process.env.LIVEKIT_API_KEY = 'testkey';
-process.env.LIVEKIT_API_SECRET = 'testsecrettestsecret12'; // >= 16 chars
-process.env.LIVEKIT_URL = 'http://localhost:7880';
 process.env.LIVEKIT_SHARED_PASSWORD = 'roompass';
 
 let app;
