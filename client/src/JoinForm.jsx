@@ -55,6 +55,7 @@ export default function JoinForm({ onJoin }) {
             type="text"
             value={nickname}
             onChange={(e) => setNickname(e.target.value)}
+            onBlur={(e) => setNickname(e.target.value.trim())}
             className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-white"
             placeholder="How others see you"
             autoComplete="off"
