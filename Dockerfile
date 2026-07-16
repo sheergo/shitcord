@@ -26,4 +26,6 @@ COPY livekit.yaml /etc/livekit.yaml
 COPY supervisord.conf /etc/supervisord.conf
 
 EXPOSE 443
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD curl -sf http://localhost:3001/api/health || exit 1
 CMD ["supervisord", "-c", "/etc/supervisord.conf"]
