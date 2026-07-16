@@ -20,7 +20,7 @@ app.post('/api/join', async (req, res) => {
   }
 
   if (password !== SHARED_PASSWORD) {
-    return res.status(401).json({ error: 'Wrong password' });
+    return res.status(401).json({ error: 'wrong password' });
   }
 
   const identity = Buffer.from(nickname.trim()).toString('base64url');
@@ -37,8 +37,13 @@ app.post('/api/join', async (req, res) => {
     canSubscribe: true,
   });
 
-  const token = await at.toJwt();
-  res.json({ token });
+  try {
+    const token = await at.toJwt();
+    res.json({ token });
+  } catch (err) {
+    console.error('JWT signing failed:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
 // GET /api/health — Docker healthcheck
