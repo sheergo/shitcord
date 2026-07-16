@@ -7,7 +7,7 @@
 
 ## Overview
 
-A lightweight, self-hosted browser-based voice chat + screen sharing app for 5 friends. Single room, shared password, no accounts. Hosted via Docker Compose on a VPS behind a port-forwarding proxy with only 3 external ports available. All media (audio + screen) tunnels over a single WebSocket connection on port 443 to bypass NAT/port-mapping issues entirely.
+A lightweight, self-hosted browser-based voice chat + screen sharing app for 5 friends. Single room, shared password, no accounts. Packaged as a single Docker container on a VPS behind a port-forwarding proxy. All media (audio + screen) tunnels over a single WebSocket connection on port 443 to bypass NAT/port-mapping issues entirely.
 
 ### Constraints
 
@@ -27,36 +27,41 @@ A lightweight, self-hosted browser-based voice chat + screen sharing app for 5 f
 | Frontend | React + `livekit-client` + `@livekit/components-react` |
 | Reverse proxy | nginx (alpine) |
 | Styling | Tailwind CSS |
-| Deployment | Docker Compose (3 containers) |
+| Deployment | Docker (single container, supervisord) |
 
 ---
 
 ## 1. Architecture
 
 ```
-                         VPS
-                          
-External port 443 ──→ nginx :443 (Docker)
-                         │
-           ┌─────────────┼─────────────┐
-           │             │             │
-       / → React     /api → auth   /ws → LiveKit
-       │   SPA       │   server   │     :7880
-       │   :80       │   :3001    │
-       └─────────────┴─────────────┘
+┌──────────────────────────────────────────┐
+│           Single Docker container         │
+│                                          │
+│  supervisord                             │
+│    ├── nginx      :443 (TLS)             │
+│    ├── node       :3001 (auth endpoint)  │
+│    └── livekit    :7880 (SFU, WS)        │
+│                                          │
+│  All 3 processes share localhost.        │
+│  Only nginx listens on host port 443.    │
+└──────────────────────────────────────────┘
+         │
+         │  Port 443
+         ▼
+   External VPS port
 
-3 Containers:
-  - nginx (reverse proxy, serves React static files from client/dist)
-  - auth-server (single endpoint: POST /api/join)
-  - livekit (SFU, WebSocket transport on :7880, proxied via nginx /ws)
+nginx routes:
+  /     → React static files
+  /api  → localhost:3001 (auth server)
+  /ws   → localhost:7880 (LiveKit WebSocket)
 ```
 
 ### How single-port WebSocket transport works
 
 1. Browser loads app from `https://vps.yourdomain.com` (nginx serves React over HTTPS)
 2. User submits password + nickname → `POST /api/join`
-3. Auth server validates password, returns LiveKit JWT
-4. React app opens `wss://vps.yourdomain.com/ws` (LiveKit WebSocket transport, proxied by nginx)
+3. Auth server (Express, same container) validates password, returns LiveKit JWT
+4. React app opens `wss://vps.yourdomain.com/ws` (LiveKit WebSocket transport, proxied by nginx to localhost:7880)
 5. All audio packets, screen frames, and signaling multiplex over this single WebSocket
 6. The browser never discovers internal VPS IPs or ports — it only knows about `vps:443`
 
@@ -66,8 +71,8 @@ No ICE candidates, no TURN/STUN, no UDP ports needed. The WebSocket transport te
 
 | Path | Proxy target | Purpose |
 |------|-------------|---------|
-| `/ws` | `livekit:7880` | LiveKit WebSocket transport (with `Upgrade` header support) |
-| `/api/*` | `auth-server:3001` | Auth endpoint |
+| `/ws` | `localhost:7880` | LiveKit WebSocket transport (with `Upgrade` header support) |
+| `/api/*` | `localhost:3001` | Auth endpoint |
 | `/*` | Serve React static files | SPA |
 
 ---
@@ -97,7 +102,7 @@ User visits URL
 
 - **No database**: Password is an env var. Nickname is encoded in JWT identity. No user table.
 - **No sessions**: JWT is the only auth mechanism. Expires after 24h.
-- **password change**: Edit `LIVEKIT_SHARED_PASSWORD` in `docker-compose.yml`, restart. All existing JWTs become invalid.
+- **password change**: Edit `LIVEKIT_SHARED_PASSWORD` in `.env`, rebuild and restart the container. All existing JWTs become invalid.
 - **No admin/moderation**: Everyone is equal. Trust model is the shared password.
 - **No invite codes**: The URL + password IS the invite.
 
@@ -292,44 +297,77 @@ processing:
 
 ---
 
-## 6. Docker Compose & Configuration
+## 6. Docker & Configuration
 
-### Services
+### Single-container approach
+
+All 3 processes (nginx, Node.js auth server, LiveKit SFU) run inside one Alpine-based container managed by supervisord. One image, one `docker run` command, ~80-100MB RAM baseline.
 
 ```yaml
+# docker-compose.yml
 services:
-  livekit:
-    image: livekit/livekit-server:latest
-    command: --config /etc/livekit.yaml
-    volumes:
-      - ./livekit.yaml:/etc/livekit.yaml
-    environment:
-      LIVEKIT_KEYS: ${LIVEKIT_KEYS}
-
-  auth-server:
-    build: ./server
-    environment:
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      LIVEKIT_URL: http://livekit:7880
-      LIVEKIT_SHARED_PASSWORD: ${LIVEKIT_SHARED_PASSWORD}
-      PORT: 3001
-
-  nginx:
-    image: nginx:alpine
+  voxroom:
+    build: .
     ports:
       - "443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ./client/dist:/usr/share/nginx/html
-    depends_on:
-      - auth-server
-      - livekit
+      - ./ssl:/etc/nginx/ssl:ro     # TLS certs
+    env_file:
+      - .env
+    restart: unless-stopped
 ```
 
-- No ports exposed from auth-server or LiveKit to host — internal Docker network only
-- Only nginx binds to host port 443, which maps to external port 443
-- React app built to `client/dist`, served as static files by nginx
+### Dockerfile
+
+```dockerfile
+FROM alpine:3.20
+
+# Install nginx, Node.js, supervisor, and LiveKit binary
+RUN apk add --no-cache nginx nodejs npm supervisor curl \
+    && curl -sSL https://get.livekit.io | bash
+
+# Auth server
+COPY server/ /app/server/
+WORKDIR /app/server
+RUN npm install
+
+# React SPA (pre-built)
+COPY client/dist/ /usr/share/nginx/html/
+
+# Configs
+COPY nginx/nginx.conf /etc/nginx/http.d/default.conf
+COPY livekit.yaml /etc/livekit.yaml
+COPY supervisord.conf /etc/supervisord.conf
+
+EXPOSE 443
+CMD ["supervisord", "-c", "/etc/supervisord.conf"]
+```
+
+### supervisord.conf
+
+```ini
+[supervisord]
+nodaemon=true
+logfile=/dev/stdout
+
+[program:livekit]
+command=livekit-server --config /etc/livekit.yaml
+autorestart=true
+stdout_logfile=/dev/stdout
+stderr_logfile=/dev/stderr
+
+[program:auth]
+command=node /app/server/index.js
+autorestart=true
+stdout_logfile=/dev/stdout
+stderr_logfile=/dev/stderr
+
+[program:nginx]
+command=nginx -g "daemon off;"
+autorestart=true
+stdout_logfile=/dev/stdout
+stderr_logfile=/dev/stderr
+```
 
 ### Environment file (`.env`)
 
@@ -341,9 +379,11 @@ LIVEKIT_KEYS=devkey:secretsecretsecretsecretsecret
 # Auth server uses these to sign JWTs
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=secretsecretsecretsecretsecret
+LIVEKIT_URL=http://localhost:7880
 
 # Shared password anyone can use to join
 LIVEKIT_SHARED_PASSWORD=myroompassword123
+PORT=3001
 ```
 
 ### LiveKit config (`livekit.yaml`)
@@ -353,7 +393,7 @@ port: 7880
 rtc:
   port_range_start: 0
   port_range_end: 0
-  node_ip: livekit
+  node_ip: localhost
 audio:
   active_red_encoding: true
 processing:
@@ -367,7 +407,7 @@ room:
 
 Key config points:
 - `port_range_start: 0, port_range_end: 0` → disables UDP, forces WebSocket transport
-- `node_ip: livekit` → internal Docker hostname
+- `node_ip: localhost` → everything communicates within the container
 - `max_participants: 5` → hard cap
 
 ### nginx config (`nginx/nginx.conf`)
@@ -375,18 +415,18 @@ Key config points:
 ```
 server {
     listen 443 ssl;
-    ssl_certificate /etc/ssl/certs/cert.pem;
-    ssl_certificate_key /etc/ssl/private/key.pem;
+    ssl_certificate /etc/nginx/ssl/cert.pem;
+    ssl_certificate_key /etc/nginx/ssl/key.pem;
 
     location /ws {
-        proxy_pass http://livekit:7880;
+        proxy_pass http://localhost:7880;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
     }
 
     location /api/ {
-        proxy_pass http://auth-server:3001/;
+        proxy_pass http://localhost:3001/;
     }
 
     location / {
@@ -398,9 +438,11 @@ server {
 
 ### SSL
 
-- For initial setup: self-signed cert (friends browser-accept once)
-- For long-term: Let's Encrypt via certbot in a separate container or mounted volume
-- Or: terminate SSL at the VPS proxy layer, run nginx on plain HTTP if the proxy handles TLS
+- Generate a self-signed cert on the VPS: `openssl req -x509 -newkey rsa:4096 -keyout ssl/key.pem -out ssl/cert.pem -days 365 -nodes -subj "/CN=vps-ip"`
+- Mount `./ssl/` into the container at `/etc/nginx/ssl/`
+- Friends accept the browser warning once
+- For a real cert later: use Let's Encrypt (certbot) on the VPS and point it at the same `./ssl/` directory
+- Or: if the VPS proxy handles TLS already, switch nginx to `listen 80;` without SSL and remove the cert mount
 
 ---
 
@@ -432,15 +474,16 @@ server {
 
 ```
 /
+├── Dockerfile
 ├── docker-compose.yml
-├── .env                    # LIVEKIT_KEYS, LIVEKIT_SHARED_PASSWORD, etc.
+├── supervisord.conf
+├── .env                       # secrets (not committed)
 ├── livekit.yaml
 ├── nginx/
 │   └── nginx.conf
 ├── server/
-│   ├── Dockerfile
 │   ├── package.json
-│   └── index.js            # Express app, POST /api/join
+│   └── index.js               # Express app, POST /api/join
 ├── client/
 │   ├── package.json
 │   ├── vite.config.js
@@ -456,6 +499,9 @@ server {
 │       ├── Controls.jsx
 │       └── hooks/
 │           └── useRoom.js
+├── ssl/                        # generated on VPS, not committed
+│   ├── cert.pem
+│   └── key.pem
 └── docs/
     └── superpowers/
         └── specs/
