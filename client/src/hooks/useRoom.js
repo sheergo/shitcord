@@ -8,6 +8,7 @@ export default function useRoom(token) {
   const [screenTrack, setScreenTrack] = useState(null);
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
   const nicknameRef = useRef(null);
@@ -59,6 +60,7 @@ export default function useRoom(token) {
           const list = msg.participants.map((p) => ({
             nickname: p.nickname,
             muted: p.muted,
+            latency: p.latency || null,
             isLocal: p.nickname === nicknameRef.current,
             isSpeaking: false,
           }));
@@ -68,6 +70,7 @@ export default function useRoom(token) {
             list.push({
               nickname: nicknameRef.current,
               muted: false,
+              latency: null,
               isLocal: true,
               isSpeaking: false,
             });
@@ -85,6 +88,7 @@ export default function useRoom(token) {
             list.push({
               nickname: msg.nickname,
               muted: false,
+              latency: null,
               isLocal: false,
               isSpeaking: false,
             });
@@ -184,6 +188,31 @@ export default function useRoom(token) {
         case 'error': {
           setConnectionState('error');
           setConnectionError(msg.message);
+          break;
+        }
+
+        case 'pong': {
+          const rtt = Date.now() - msg.timestamp;
+          latencyRef.current = rtt;
+          // Report latency to server so others can see it
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'latency', value: rtt }));
+          }
+          // Update self in participants
+          const updated = participantsRef.current.map((p) =>
+            p.isLocal ? { ...p, latency: rtt } : p,
+          );
+          participantsRef.current = updated;
+          setParticipants([...updated]);
+          break;
+        }
+
+        case 'latency-update': {
+          const updated = participantsRef.current.map((p) =>
+            p.nickname === msg.nickname ? { ...p, latency: msg.value } : p,
+          );
+          participantsRef.current = updated;
+          setParticipants([...updated]);
           break;
         }
       }
@@ -288,6 +317,14 @@ export default function useRoom(token) {
 
     setupAudio();
 
+    // ---- Ping / latency measurement ----
+    const pingInterval = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        const ts = Date.now();
+        ws.send(JSON.stringify({ type: 'ping', timestamp: ts }));
+      }
+    }, 5000);
+
     // ---- Audio playback ----
     function playAudio(from, base64Data) {
       if (cancelled) return;
@@ -360,6 +397,9 @@ export default function useRoom(token) {
         clearTimeout(t),
       );
       speakingTimeoutRef.current = {};
+
+      // Stop ping interval
+      if (pingInterval) clearInterval(pingInterval);
 
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);

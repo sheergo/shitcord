@@ -37,13 +37,14 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ---- WebSocket relay ----
-const participants = new Map(); // Map<WebSocket, { nickname, muted }>
+const participants = new Map(); // Map<WebSocket, { nickname, muted, latency }>
 const MAX_PARTICIPANTS = 5;
 
 function getParticipantList() {
   return Array.from(participants.values()).map((p) => ({
     nickname: p.nickname,
     muted: p.muted,
+    latency: p.latency || null,
   }));
 }
 
@@ -166,6 +167,21 @@ function createServer(port) {
         case 'speaking': {
           if (!joined) return;
           broadcast({ type: 'speaking', from: nickname }, ws);
+          break;
+        }
+
+        case 'ping': {
+          ws.send(JSON.stringify({ type: 'pong', timestamp: msg.timestamp }));
+          break;
+        }
+
+        case 'latency': {
+          if (!joined) return;
+          const entry = participants.get(ws);
+          if (entry) {
+            entry.latency = msg.value;
+            broadcast({ type: 'latency-update', nickname, value: msg.value });
+          }
           break;
         }
       }

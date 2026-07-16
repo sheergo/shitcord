@@ -14,7 +14,7 @@ export default function ParticipantList({ participants }) {
       </h3>
       {participants.map((p) => (
         <div
-          key={p.identity}
+          key={p.nickname}
           className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
             p.isSpeaking
               ? 'bg-green-950/50 ring-1 ring-green-500/50'
@@ -25,9 +25,14 @@ export default function ParticipantList({ participants }) {
             {p.isMuted ? '🔇' : p.isSpeaking ? '🟢' : '🎤'}
           </span>
           <span className="flex-1 truncate">
-            {p.identity}
+            {p.nickname || 'Unknown'}
             {p.isLocal ? ' (you)' : ''}
           </span>
+          {p.latency != null && (
+            <span className={`text-xs ml-1 ${p.latency < 100 ? 'text-green-400' : p.latency < 250 ? 'text-yellow-400' : 'text-red-400'}`}>
+              {p.latency}ms
+            </span>
+          )}
           {p.isMuted && (
             <span className="text-xs text-gray-500">muted</span>
           )}
