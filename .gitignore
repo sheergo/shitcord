@@ -4,3 +4,4 @@ client/dist/
 .env
 .claude/
 ssl/
+livekit/livekit.tar.gz

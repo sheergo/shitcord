@@ -5,11 +5,12 @@ RUN apk add --no-cache \
     nodejs \
     npm \
     supervisor \
-    curl \
-    bash \
-    grep \
-    tar \
-    && curl -sSL https://get.livekit.io | bash
+    curl
+
+# LiveKit server (pre-downloaded binary)
+COPY livekit/livekit.tar.gz /tmp/livekit.tar.gz
+RUN tar xzf /tmp/livekit.tar.gz -C /usr/local/bin livekit-server \
+    && rm /tmp/livekit.tar.gz
 
 # Auth server
 COPY server/ /app/server/
