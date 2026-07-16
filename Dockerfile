@@ -6,6 +6,8 @@ RUN apk add --no-cache \
     npm \
     supervisor \
     curl \
+    bash \
+    coreutils \
     && curl -sSL https://get.livekit.io | bash
 
 # Auth server
