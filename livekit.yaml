@@ -2,13 +2,15 @@ port: 7880
 rtc:
   port_range_start: 0
   port_range_end: 0
-  node_ip: localhost
+  node_ip: 127.0.0.1
+  use_external_ip: false
 audio:
-  active_red_encoding: true
-processing:
-  filters:
-    - type: rnnoise
-      channels: all
+  active_level: 30
+  min_percentile: 40
+  update_interval: 500
 room:
-  enabled: true
   max_participants: 5
+  empty_timeout: 300
+  departure_timeout: 20
+keys:
+  devkey: secretsecretsecretsecretsecret
