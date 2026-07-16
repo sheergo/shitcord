@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import JoinForm from './JoinForm';
 
 function getStoredToken() {
   const stored = localStorage.getItem('voxroom_token');
@@ -15,15 +16,6 @@ function getStoredToken() {
     localStorage.removeItem('voxroom_token');
     return null;
   }
-}
-
-// Placeholder components — will be replaced in Tasks 4 and 5
-function JoinForm({ onJoin }) {
-  return (
-    <div className="flex items-center justify-center h-full">
-      <div className="text-center text-gray-400">JoinForm — Task 4</div>
-    </div>
-  );
 }
 
 function Room({ token, onLeave }) {
