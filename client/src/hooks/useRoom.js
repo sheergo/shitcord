@@ -36,6 +36,7 @@ export default function useRoom(token) {
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const screenTrackRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const prevScreenTrackRef = useRef(null);
 
   // Build participant list from room state
   const buildParticipants = useCallback((room) => {
@@ -127,11 +128,19 @@ export default function useRoom(token) {
     // Subscribe to remote screen tracks (single active stream — last one wins)
     const handleTrackSubscribed = (track, publication, _participant) => {
       if (track.kind === 'video' && publication.source === Track.Source.ScreenShare) {
+        // Unsubscribe from any previous screen track first (single-stream model)
+        if (prevScreenTrackRef.current && prevScreenTrackRef.current !== track) {
+          room.localParticipant.unsubscribe(prevScreenTrackRef.current);
+        }
+        prevScreenTrackRef.current = track;
         setScreenTrack(track);
       }
     };
     const handleTrackUnsubscribed = (track, publication) => {
       if (track.kind === 'video' && publication.source === Track.Source.ScreenShare) {
+        if (prevScreenTrackRef.current === track) {
+          prevScreenTrackRef.current = null;
+        }
         setScreenTrack(null);
       }
     };
@@ -217,9 +226,10 @@ export default function useRoom(token) {
 
   const stopScreenShare = useCallback(() => {
     if (screenTrackRef.current) {
-      screenTrackRef.current.track?.stop();
-      roomRef.current.localParticipant.unpublishTrack(screenTrackRef.current.track);
-      screenTrackRef.current = null;
+      const pub = screenTrackRef.current;
+      screenTrackRef.current = null; // null before stopping to prevent re-entrant crash from 'ended' event
+      pub.track?.stop();
+      roomRef.current.localParticipant.unpublishTrack(pub.track);
     }
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
