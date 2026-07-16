@@ -6,10 +6,10 @@ RUN apk add --no-cache \
     npm \
     supervisor \
     curl \
-    && curl -sSL -o /tmp/livekit.tar.gz \
-       https://github.com/livekit/livekit/releases/download/v1.8.3/livekit_1.8.3_linux_amd64.tar.gz \
-    && tar xzf /tmp/livekit.tar.gz -C /usr/local/bin \
-    && rm /tmp/livekit.tar.gz
+    bash \
+    grep \
+    tar \
+    && curl -sSL https://get.livekit.io | bash
 
 # Auth server
 COPY server/ /app/server/
