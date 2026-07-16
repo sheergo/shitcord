@@ -1,0 +1,14 @@
+port: 7880
+rtc:
+  port_range_start: 0
+  port_range_end: 0
+  node_ip: localhost
+audio:
+  active_red_encoding: true
+processing:
+  filters:
+    - type: rnnoise
+      channels: all
+room:
+  enabled: true
+  max_participants: 5
