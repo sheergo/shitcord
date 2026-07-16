@@ -32,6 +32,10 @@ export default function useRoom(token) {
   const [connectionError, setConnectionError] = useState(null);
   const roomRef = useRef(null);
   const audioTrackRef = useRef(null);
+  const [screenTrack, setScreenTrack] = useState(null);
+  const [isSharingScreen, setIsSharingScreen] = useState(false);
+  const screenTrackRef = useRef(null);
+  const screenStreamRef = useRef(null);
 
   // Build participant list from room state
   const buildParticipants = useCallback((room) => {
@@ -120,6 +124,18 @@ export default function useRoom(token) {
       if (!cancelled) setConnectionState('disconnected');
     };
 
+    // Subscribe to remote screen tracks (single active stream — last one wins)
+    const handleTrackSubscribed = (track, publication, _participant) => {
+      if (track.kind === 'video' && publication.source === Track.Source.ScreenShare) {
+        setScreenTrack(track);
+      }
+    };
+    const handleTrackUnsubscribed = (track, publication) => {
+      if (track.kind === 'video' && publication.source === Track.Source.ScreenShare) {
+        setScreenTrack(null);
+      }
+    };
+
     room
       .on(RoomEvent.ParticipantConnected, onStateChange)
       .on(RoomEvent.ParticipantDisconnected, onStateChange)
@@ -129,6 +145,8 @@ export default function useRoom(token) {
       .on(RoomEvent.TrackUnmuted, onStateChange)
       .on(RoomEvent.LocalTrackPublished, onStateChange)
       .on(RoomEvent.ActiveSpeakersChanged, onStateChange)
+      .on(RoomEvent.TrackSubscribed, handleTrackSubscribed)
+      .on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed)
       .on(RoomEvent.Disconnected, onDisconnected);
 
     // Poll for speaking indicators (Room.isSpeaking updates frequently)
@@ -142,6 +160,9 @@ export default function useRoom(token) {
       cancelled = true;
       clearInterval(interval);
       room.disconnect(true);
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
     };
   }, [token, buildParticipants]);
 
@@ -165,6 +186,48 @@ export default function useRoom(token) {
     }
   }, []);
 
+  const startScreenShare = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      screenStreamRef.current = stream;
+
+      const track = stream.getVideoTracks()[0];
+
+      // Stop sharing when user clicks browser's "Stop sharing" button
+      track.addEventListener('ended', () => {
+        stopScreenShare();
+      });
+
+      const publication = await roomRef.current.localParticipant.publishTrack(
+        track,
+        { name: 'screen', source: Track.Source.ScreenShare }
+      );
+      screenTrackRef.current = publication;
+      setIsSharingScreen(true);
+    } catch (err) {
+      // User cancelled the screen picker — not an error
+      if (err.name !== 'AbortError') {
+        console.error('Screen share failed:', err);
+      }
+    }
+  }, []);
+
+  const stopScreenShare = useCallback(() => {
+    if (screenTrackRef.current) {
+      screenTrackRef.current.track?.stop();
+      roomRef.current.localParticipant.unpublishTrack(screenTrackRef.current.track);
+      screenTrackRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    setIsSharingScreen(false);
+  }, []);
+
   return {
     participants,
     isMuted,
@@ -173,5 +236,9 @@ export default function useRoom(token) {
     connectionError,
     leaveRoom,
     roomRef,
+    screenTrack,
+    isSharingScreen,
+    startScreenShare,
+    stopScreenShare,
   };
 }

@@ -1,16 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useCallback } from 'react';
 import useRoom from './hooks/useRoom';
 import ParticipantList from './ParticipantList';
 import Controls from './Controls';
-
-// Placeholder — replaced in Task 6
-function ScreenShareViewer() {
-  return (
-    <div className="flex-1 flex items-center justify-center bg-gray-900 rounded-lg m-4 border border-gray-800">
-      <p className="text-gray-500 text-sm">Screen sharing will appear here</p>
-    </div>
-  );
-}
+import ScreenShareViewer from './ScreenShareViewer';
 
 export default function Room({ token, onLeave }) {
   const {
@@ -20,14 +12,19 @@ export default function Room({ token, onLeave }) {
     connectionState,
     connectionError,
     leaveRoom,
-    roomRef,
+    screenTrack,
+    isSharingScreen,
+    startScreenShare,
+    stopScreenShare,
   } = useRoom(token);
 
-  // Screen share state (placeholder — Task 6)
-  const [isSharing, setIsSharing] = useState(false);
   const handleShareScreen = useCallback(() => {
-    setIsSharing((prev) => !prev);
-  }, []);
+    if (isSharingScreen) {
+      stopScreenShare();
+    } else {
+      startScreenShare();
+    }
+  }, [isSharingScreen, startScreenShare, stopScreenShare]);
 
   const handleLeave = useCallback(() => {
     leaveRoom();
@@ -76,7 +73,7 @@ export default function Room({ token, onLeave }) {
       {/* Main area: screen share + sidebar */}
       <div className="flex-1 flex overflow-hidden">
         {/* Screen share area */}
-        <ScreenShareViewer />
+        <ScreenShareViewer screenTrack={screenTrack} />
 
         {/* Sidebar */}
         <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
@@ -89,7 +86,7 @@ export default function Room({ token, onLeave }) {
         isMuted={isMuted}
         onToggleMute={toggleMute}
         onShareScreen={handleShareScreen}
-        isSharing={isSharing}
+        isSharing={isSharingScreen}
         onLeave={handleLeave}
       />
     </div>
