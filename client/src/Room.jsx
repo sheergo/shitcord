@@ -1,0 +1,97 @@
+import { useState, useCallback } from 'react';
+import useRoom from './hooks/useRoom';
+import ParticipantList from './ParticipantList';
+import Controls from './Controls';
+
+// Placeholder — replaced in Task 6
+function ScreenShareViewer() {
+  return (
+    <div className="flex-1 flex items-center justify-center bg-gray-900 rounded-lg m-4 border border-gray-800">
+      <p className="text-gray-500 text-sm">Screen sharing will appear here</p>
+    </div>
+  );
+}
+
+export default function Room({ token, onLeave }) {
+  const {
+    participants,
+    isMuted,
+    toggleMute,
+    connectionState,
+    connectionError,
+    leaveRoom,
+    roomRef,
+  } = useRoom(token);
+
+  // Screen share state (placeholder — Task 6)
+  const [isSharing, setIsSharing] = useState(false);
+  const handleShareScreen = useCallback(() => {
+    setIsSharing((prev) => !prev);
+  }, []);
+
+  const handleLeave = useCallback(() => {
+    leaveRoom();
+    onLeave();
+  }, [leaveRoom, onLeave]);
+
+  if (connectionState === 'connecting') {
+    return (
+      <div className="flex items-center justify-center h-full bg-gray-950">
+        <div className="text-center">
+          <div className="animate-spin text-4xl mb-4">{'⏳'}</div>
+          <p className="text-gray-400">Connecting to room...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (connectionState === 'error') {
+    return (
+      <div className="flex items-center justify-center h-full bg-gray-950">
+        <div className="text-center max-w-sm">
+          <p className="text-red-400 text-lg mb-2">Connection failed</p>
+          <p className="text-gray-500 text-sm mb-4">{connectionError}</p>
+          <button
+            onClick={handleLeave}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg"
+          >
+            Back to login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full bg-gray-950">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 py-3 bg-gray-900 border-b border-gray-800">
+        <div className="flex items-center gap-2">
+          <span className="text-green-400 text-lg">{'🟢'}</span>
+          <span className="font-semibold">Lobby</span>
+          <span className="text-gray-500 text-sm">&middot; {participants.length} connected</span>
+        </div>
+      </div>
+
+      {/* Main area: screen share + sidebar */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Screen share area */}
+        <ScreenShareViewer />
+
+        {/* Sidebar */}
+        <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
+          <ParticipantList participants={participants} />
+        </div>
+      </div>
+
+      {/* Controls bar */}
+      <Controls
+        isMuted={isMuted}
+        onToggleMute={toggleMute}
+        onShareScreen={handleShareScreen}
+        isSharing={isSharing}
+        onLeave={handleLeave}
+      />
+    </div>
+  );
+}

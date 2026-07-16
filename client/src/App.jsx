@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import JoinForm from './JoinForm';
+import Room from './Room';
 
 function getStoredToken() {
   const stored = localStorage.getItem('voxroom_token');
@@ -16,14 +17,6 @@ function getStoredToken() {
     localStorage.removeItem('voxroom_token');
     return null;
   }
-}
-
-function Room({ token, onLeave }) {
-  return (
-    <div className="flex items-center justify-center h-full">
-      <div className="text-center text-gray-400">Room — Task 5</div>
-    </div>
-  );
 }
 
 export default function App() {
