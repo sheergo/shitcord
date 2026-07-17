@@ -1,4 +1,35 @@
-export default function ParticipantList({ participants }) {
+import { useState, useEffect, useRef, useCallback } from 'react';
+
+export default function ParticipantList({ participants, onSetUserVolume, onToggleUserMute, isUserMuted }) {
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, nickname } or null
+  const [userVolumes, setUserVolumes] = useState({}); // local slider state
+  const menuRef = useRef(null);
+
+  const handleContextMenu = useCallback((e, p) => {
+    if (p.isLocal) return;
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY, nickname: p.nickname });
+  }, []);
+
+  // Close on click outside
+  useEffect(() => {
+    if (!contextMenu) return;
+    function close(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setContextMenu(null);
+      }
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') setContextMenu(null);
+    }
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
   if (participants.length === 0) {
     return (
       <div className="text-gray-500 text-sm text-center py-4">
@@ -15,11 +46,12 @@ export default function ParticipantList({ participants }) {
       {participants.map((p) => (
         <div
           key={p.nickname}
-          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
+          onContextMenu={(e) => handleContextMenu(e, p)}
+          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors cursor-default ${
             p.isSpeaking
               ? 'bg-green-950/50 ring-1 ring-green-500/50'
               : 'bg-gray-800/50'
-          }`}
+          } ${!p.isLocal ? 'hover:bg-gray-700/50' : ''}`}
         >
           <span className="text-lg">
             {p.isMuted ? '🔇' : p.isSpeaking ? '🟢' : '🎤'}
@@ -38,6 +70,50 @@ export default function ParticipantList({ participants }) {
           )}
         </div>
       ))}
+
+      {/* Context menu */}
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          className="fixed z-50 bg-gray-800 border border-gray-600 rounded-lg shadow-xl py-2 px-3 min-w-[180px]"
+          style={{ left: Math.min(contextMenu.x, window.innerWidth - 200), top: Math.min(contextMenu.y, window.innerHeight - 180) }}
+        >
+          <p className="text-sm font-semibold text-gray-200 mb-2 truncate">
+            {contextMenu.nickname}
+          </p>
+
+          <button
+            onClick={() => {
+              onToggleUserMute(contextMenu.nickname);
+            }}
+            className={`w-full text-left text-sm px-2 py-1 rounded hover:bg-gray-700 transition-colors mb-2 ${
+              isUserMuted(contextMenu.nickname) ? 'text-red-400' : 'text-gray-300'
+            }`}
+          >
+            {isUserMuted(contextMenu.nickname) ? '🔇' : '🔊'} {' '}
+            {isUserMuted(contextMenu.nickname) ? 'Unmute' : 'Mute'}
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400">{'🔊'}</span>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              value={userVolumes[contextMenu.nickname] ?? 100}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setUserVolumes((prev) => ({ ...prev, [contextMenu.nickname]: v }));
+                onSetUserVolume(contextMenu.nickname, v / 100);
+              }}
+              className="flex-1 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+            />
+            <span className="text-xs text-gray-400 w-8 text-right">
+              {userVolumes[contextMenu.nickname] ?? 100}%
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,6 +16,12 @@ export default function Room({ token, onLeave }) {
     isSharingScreen,
     startScreenShare,
     stopScreenShare,
+    setRemoteVolume,
+    isDeafened,
+    toggleDeafen,
+    setUserVolume,
+    toggleUserMute,
+    isUserMuted,
   } = useRoom(token);
 
   const handleShareScreen = useCallback(() => {
@@ -77,7 +83,12 @@ export default function Room({ token, onLeave }) {
 
         {/* Sidebar */}
         <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
-          <ParticipantList participants={participants} />
+          <ParticipantList
+            participants={participants}
+            onSetUserVolume={setUserVolume}
+            onToggleUserMute={toggleUserMute}
+            isUserMuted={isUserMuted}
+          />
         </div>
       </div>
 
@@ -85,9 +96,12 @@ export default function Room({ token, onLeave }) {
       <Controls
         isMuted={isMuted}
         onToggleMute={toggleMute}
+        isDeafened={isDeafened}
+        onToggleDeafen={toggleDeafen}
         onShareScreen={handleShareScreen}
         isSharing={isSharingScreen}
         onLeave={handleLeave}
+        onVolumeChange={setRemoteVolume}
       />
     </div>
   );

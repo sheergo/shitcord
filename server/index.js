@@ -70,7 +70,22 @@ function createServer(port) {
     let joined = false;
     let nickname = null;
 
-    ws.on('message', (raw) => {
+    ws.on('message', (raw, isBinary) => {
+      // Binary = audio data. Relay directly with nickname prefix.
+      if (isBinary) {
+        if (!joined) return;
+        const nickBytes = Buffer.from(nickname, 'utf-8');
+        const header = Buffer.allocUnsafe(2);
+        header.writeUInt16LE(nickBytes.length, 0);
+        const packet = Buffer.concat([header, nickBytes, raw]);
+        for (const [peer] of participants) {
+          if (peer !== ws && peer.readyState === 1) {
+            peer.send(packet);
+          }
+        }
+        return;
+      }
+
       let msg;
       try {
         msg = JSON.parse(raw.toString());
@@ -125,12 +140,6 @@ function createServer(port) {
 
           // Broadcast new participant to others
           broadcast({ type: 'user-joined', nickname }, ws);
-          break;
-        }
-
-        case 'audio': {
-          if (!joined) return;
-          broadcast({ type: 'audio', from: nickname, data: msg.data }, ws);
           break;
         }
 
