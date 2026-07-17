@@ -29,6 +29,10 @@ export default function useRoom(token) {
   const screenVideoRef = useRef(null);
   const screenCanvasRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const screenAudioCtxRef = useRef(null);
+  const screenAudioWorkletRef = useRef(null);
+  const screenAudioPlayersRef = useRef({});
+  const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
   const remoteVolumeRef = useRef(1.0);
@@ -68,23 +72,31 @@ export default function useRoom(token) {
     ws.onmessage = (event) => {
       if (cancelled) return;
 
-      // Binary = Opus audio with [2-byte nickLen LE][nickname UTF-8][Opus packet]
+      // Binary = [2-byte nickLen LE][nickname UTF-8][streamType 1B][Opus packet]
+      // streamType: 0 = mic, 1 = screen audio
       if (event.data instanceof ArrayBuffer) {
         const data = new Uint8Array(event.data);
         const nickLen = data[0] | (data[1] << 8);
         const nickBytes = data.slice(2, 2 + nickLen);
         const from = new TextDecoder().decode(nickBytes);
-        const opusPacket = data.slice(2 + nickLen);
+        const streamType = data[2 + nickLen];
+        const opusPacket = data.slice(2 + nickLen + 1);
         try {
           const pcm = decodeOpus(opusPacket);
-          playAudioBinary(from, pcm);
+          if (streamType === 1) {
+            playScreenAudio(from, pcm);
+          } else {
+            playAudioBinary(from, pcm);
+          }
         } catch {
-          // Decode failed — synthesize concealment frame
-          try {
-            const concealed = concealLoss();
-            playAudioBinary(from, concealed);
-          } catch {
-            // ignore
+          // Decode failed — synthesize concealment frame for mic audio
+          if (streamType !== 1) {
+            try {
+              const concealed = concealLoss();
+              playAudioBinary(from, concealed);
+            } catch {
+              // ignore
+            }
           }
         }
         return;
@@ -193,15 +205,16 @@ export default function useRoom(token) {
         }
 
         case 'screen': {
-          setScreenTrack({
+          setScreenTrack((prev) => ({
             dataUrl: `data:image/jpeg;base64,${msg.data}`,
             from: msg.from,
-          });
+            hasAudio: prev?.hasAudio || false,
+          }));
           break;
         }
 
         case 'screen-started': {
-          setScreenTrack({ dataUrl: null, from: msg.nickname });
+          setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio });
           break;
         }
 
@@ -319,6 +332,18 @@ export default function useRoom(token) {
         silentGain.connect(audioCtx.destination);
         source.connect(analyser);
 
+        // Helper: prefix an Opus packet with streamType byte and send.
+        // Server prepends [nickLen LE][nickname] and broadcasts to peers.
+        // streamType: 0 = mic, 1 = screen audio.
+        function sendAudioPacket(opusPacket, streamType) {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          const src = new Uint8Array(opusPacket);
+          const out = new Uint8Array(1 + src.length);
+          out[0] = streamType;
+          out.set(src, 1);
+          ws.send(out.buffer);
+        }
+
         // The worklet posts full 960-sample Float32Array frames.
         // Encode each into an Opus packet and send via WebSocket.
         workletNode.port.onmessage = (event) => {
@@ -326,11 +351,8 @@ export default function useRoom(token) {
           if (isMutedRef.current || isDeafenedRef.current) return;
 
           try {
-            const packet = encodeOpus(event.data);
-            if (ws.readyState === WebSocket.OPEN) {
-              const data = new Uint8Array(packet);
-              ws.send(data.buffer);
-            }
+            const opusPacket = encodeOpus(event.data);
+            sendAudioPacket(opusPacket, 0);
           } catch {
             // Opus encode failed — skip this frame
           }
@@ -446,6 +468,50 @@ export default function useRoom(token) {
       player._scheduleTimer = setTimeout(() => scheduleNextChunk(player), scheduleDelay);
     }
 
+    // ---- Screen audio playback ----
+    // Separate path from mic audio so receivers get independent volume control.
+    function playScreenAudio(from, float32) {
+      if (cancelled) return;
+
+      if (!screenAudioPlayersRef.current[from]) {
+        try {
+          const ctx = new AudioContext({ sampleRate: 48000 });
+          const gain = ctx.createGain();
+          gain.gain.value = screenAudioVolumeRef.current;
+          gain.connect(ctx.destination);
+          screenAudioPlayersRef.current[from] = {
+            ctx,
+            gain,
+            queue: [],
+            isPlaying: false,
+            nextStartTime: 0,
+            _scheduleTimer: null,
+          };
+        } catch {
+          return;
+        }
+      }
+
+      const player = screenAudioPlayersRef.current[from];
+      player.gain.gain.value = screenAudioVolumeRef.current;
+
+      try {
+        const sampleRate = player.ctx.sampleRate;
+        const buffer = player.ctx.createBuffer(1, float32.length, sampleRate);
+        buffer.getChannelData(0).set(float32);
+        const MAX_QUEUE = 3;
+        while (player.queue.length >= MAX_QUEUE) {
+          player.queue.shift();
+        }
+        player.queue.push(buffer);
+        if (!player.isPlaying) {
+          scheduleNextChunk(player);
+        }
+      } catch {
+        // Silently fail
+      }
+    }
+
     // ---- Cleanup ----
     return () => {
       cancelled = true;
@@ -489,6 +555,13 @@ export default function useRoom(token) {
         audioContextRef.current = null;
       }
 
+      // Close screen audio players
+      Object.values(screenAudioPlayersRef.current).forEach((p) => {
+        if (p._scheduleTimer) clearTimeout(p._scheduleTimer);
+        try { p.ctx.close(); } catch { /* ignore */ }
+      });
+      screenAudioPlayersRef.current = {};
+
       // Stop screen share
       if (screenIntervalRef.current) {
         clearInterval(screenIntervalRef.current);
@@ -502,6 +575,14 @@ export default function useRoom(token) {
       if (screenStreamRef.current) {
         screenStreamRef.current.getTracks().forEach((t) => t.stop());
         screenStreamRef.current = null;
+      }
+      if (screenAudioWorkletRef.current) {
+        try { screenAudioWorkletRef.current.disconnect(); } catch { /* ignore */ }
+        screenAudioWorkletRef.current = null;
+      }
+      if (screenAudioCtxRef.current) {
+        try { screenAudioCtxRef.current.close(); } catch { /* ignore */ }
+        screenAudioCtxRef.current = null;
       }
 
       // Free Opus WASM
@@ -599,6 +680,13 @@ export default function useRoom(token) {
     return !!userVolumeRef.current[nickname]?.muted;
   }, []);
 
+  const setScreenAudioVolume = useCallback((vol) => {
+    screenAudioVolumeRef.current = vol;
+    Object.values(screenAudioPlayersRef.current).forEach((p) => {
+      try { p.gain.gain.value = vol; } catch { /* ignore */ }
+    });
+  }, []);
+
   const leaveRoom = useCallback(() => {
     if (wsRef.current) {
       wsRef.current.close();
@@ -609,7 +697,7 @@ export default function useRoom(token) {
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
-        audio: false,
+        audio: true,
       });
       screenStreamRef.current = stream;
 
@@ -628,12 +716,46 @@ export default function useRoom(token) {
 
       setIsSharingScreen(true);
 
-      // Send screen-started to relay
+      // Send screen-started to relay (include hasAudio hint for receivers)
+      const hasAudio = stream.getAudioTracks().length > 0;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'screen-start' }));
+        wsRef.current.send(JSON.stringify({ type: 'screen-start', hasAudio }));
       }
 
-      // Capture frames every 200ms
+      // ---- Screen audio capture via AudioWorklet ----
+      if (hasAudio) {
+        const audioCtx = new AudioContext({ sampleRate: 48000 });
+        screenAudioCtxRef.current = audioCtx;
+        await audioCtx.audioWorklet.addModule('/opus-worklet.js');
+        const screenWorklet = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
+        screenAudioWorkletRef.current = screenWorklet;
+
+        const screenSource = audioCtx.createMediaStreamSource(stream);
+        screenSource.connect(screenWorklet);
+        // Don't loop back screen audio locally — just capture for remote peers.
+        // The worklet still needs output connected or the graph may be optimized away.
+        const dummy = audioCtx.createGain();
+        dummy.gain.value = 0;
+        screenWorklet.connect(dummy);
+        dummy.connect(audioCtx.destination);
+
+        screenWorklet.port.onmessage = (event) => {
+          try {
+            const opusPacket = encodeOpus(event.data);
+            const src = new Uint8Array(opusPacket);
+            const out = new Uint8Array(1 + src.length);
+            out[0] = 1; // streamType: screen audio
+            out.set(src, 1);
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(out.buffer);
+            }
+          } catch {
+            // skip
+          }
+        };
+      }
+
+      // Capture frames at 15 FPS (was 5 FPS)
       screenIntervalRef.current = setInterval(() => {
         if (!screenVideoRef.current || !screenCanvasRef.current) return;
         ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
@@ -657,7 +779,7 @@ export default function useRoom(token) {
           'image/jpeg',
           0.4,
         );
-      }, 200);
+      }, 67);
 
       // Stop sharing when user clicks browser's "Stop sharing" button
       stream.getVideoTracks()[0].addEventListener('ended', () => {
@@ -687,6 +809,14 @@ export default function useRoom(token) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
     }
+    if (screenAudioWorkletRef.current) {
+      try { screenAudioWorkletRef.current.disconnect(); } catch { /* ignore */ }
+      screenAudioWorkletRef.current = null;
+    }
+    if (screenAudioCtxRef.current) {
+      try { screenAudioCtxRef.current.close(); } catch { /* ignore */ }
+      screenAudioCtxRef.current = null;
+    }
     setIsSharingScreen(false);
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -711,5 +841,6 @@ export default function useRoom(token) {
     setUserVolume,
     toggleUserMute,
     isUserMuted,
+    setScreenAudioVolume,
   };
 }
