@@ -43,19 +43,32 @@ export default function ParticipantList({ participants, audioLevels, onSetUserVo
       <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
         Connected &middot; {participants.length}
       </h3>
-      {participants.map((p) => (
-        <div
+      {participants.map((p) => {
+          const speaking = p.isSpeaking;
+          const sharing = p.isSharing;
+          let ringClass = 'bg-gray-800/50';
+          let icon = '🎤';
+          if (speaking && sharing) {
+            ringClass = 'bg-gray-800/50 ring-2';
+            ringClass += ' ring-green-500/60'; // green dominant
+            ringClass += ' shadow-[0_0_8px_rgba(34,197,94,0.3),0_0_8px_rgba(249,115,22,0.3)]';
+            icon = '\u{1F7E2}\u{1F7E0}'; // green + orange dots
+          } else if (speaking) {
+            ringClass = 'bg-green-950/50 ring-1 ring-green-500/50';
+            icon = '\u{1F7E2}'; // green
+          } else if (sharing) {
+            ringClass = 'bg-orange-950/50 ring-1 ring-orange-500/50';
+            icon = '\u{1F7E0}'; // orange
+          }
+          if (p.isMuted) icon = '\u{1F507}'; // muted
+
+          return (
+            <div
           key={p.nickname}
           onContextMenu={(e) => handleContextMenu(e, p)}
-          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors cursor-default ${
-            p.isSpeaking
-              ? 'bg-green-950/50 ring-1 ring-green-500/50'
-              : 'bg-gray-800/50'
-          } ${!p.isLocal ? 'hover:bg-gray-700/50' : ''}`}
+          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors cursor-default ${ringClass} ${!p.isLocal ? 'hover:bg-gray-700/50' : ''}`}
         >
-          <span className="text-lg">
-            {p.isMuted ? '🔇' : p.isSpeaking ? '🟢' : '🎤'}
-          </span>
+          <span className="text-lg">{icon}</span>
           <span className="flex-1 truncate">
             {p.nickname || 'Unknown'}
             {p.isLocal ? ' (you)' : ''}
@@ -84,7 +97,8 @@ export default function ParticipantList({ participants, audioLevels, onSetUserVo
             <span className="text-xs text-gray-500">muted</span>
           )}
         </div>
-      ))}
+          );
+        })}
 
       {/* Context menu */}
       {contextMenu && (

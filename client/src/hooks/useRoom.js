@@ -17,6 +17,8 @@ export default function useRoom(token) {
   });
   const [audioLevels, setAudioLevels] = useState({});
   const [localMicLevel, setLocalMicLevel] = useState(0);
+  const [voiceStats, setVoiceStats] = useState({ packets: 0, kbps: 0, totalMB: 0 });
+  const [screenStats, setScreenStats] = useState({ packets: 0, fps: 0, kbps: 0, totalMB: 0 });
   const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
@@ -41,6 +43,12 @@ export default function useRoom(token) {
   const audioLevelsRef = useRef({});
   const playbackCtxRef = useRef(null);
   const localLevelRef = useRef(0);
+  const statsRef = useRef({
+    voicePkts: 0, voiceBytes: 0, voiceBytesWindow: 0,
+    screenPkts: 0, screenBytes: 0, screenPktsWindow: 0, screenBytesWindow: 0,
+  });
+  const screenRafRef = useRef(null);
+  const latestScreenRef = useRef(null);
   const remoteVolumeRef = useRef(1.0);
   const userVolumeRef = useRef((() => {
     try {
@@ -92,6 +100,11 @@ export default function useRoom(token) {
       // Binary = [2-byte nickLen LE][nickname UTF-8][streamType 1B][Opus packet]
       // streamType: 0 = mic, 1 = screen audio
       if (event.data instanceof ArrayBuffer) {
+        // Track voice stats
+        statsRef.current.voicePkts++;
+        statsRef.current.voiceBytes += event.data.byteLength;
+        statsRef.current.voiceBytesWindow += event.data.byteLength;
+
         const data = new Uint8Array(event.data);
         const nickLen = data[0] | (data[1] << 8);
         const nickBytes = data.slice(2, 2 + nickLen);
@@ -216,21 +229,56 @@ export default function useRoom(token) {
         }
 
         case 'screen': {
-          setScreenTrack((prev) => ({
+          // Track screen stats (base64 length ≈ transfer bytes)
+          const screenBytes = msg.data?.length || 0;
+          statsRef.current.screenPkts++;
+          statsRef.current.screenPktsWindow++;
+          statsRef.current.screenBytes += screenBytes;
+          statsRef.current.screenBytesWindow += screenBytes;
+
+          // rAF-throttled: only render at display refresh rate.
+          // Storing latest frame in a ref avoids React re-rendering on
+          // every incoming packet (which causes stutter when packets burst).
+          latestScreenRef.current = {
             dataUrl: `data:image/jpeg;base64,${msg.data}`,
             from: msg.from,
-            hasAudio: prev?.hasAudio || false,
-          }));
+            hasAudio: true, // preserved below
+          };
+          if (!screenRafRef.current) {
+            screenRafRef.current = requestAnimationFrame(() => {
+              screenRafRef.current = null;
+              if (latestScreenRef.current) {
+                setScreenTrack((prev) => ({
+                  ...latestScreenRef.current,
+                  hasAudio: prev?.hasAudio || latestScreenRef.current.hasAudio,
+                }));
+              }
+            });
+          }
           break;
         }
 
         case 'screen-started': {
           setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio });
+          // Mark the sharing user in the participant list
+          const updated = participantsRef.current.map((p) => ({
+            ...p,
+            isSharing: p.nickname === msg.nickname,
+          }));
+          participantsRef.current = updated;
+          setParticipants([...updated]);
           break;
         }
 
         case 'screen-stopped': {
           setScreenTrack(null);
+          // Clear sharing flag from all participants
+          const cleared = participantsRef.current.map((p) => ({
+            ...p,
+            isSharing: false,
+          }));
+          participantsRef.current = cleared;
+          setParticipants([...cleared]);
           break;
         }
 
@@ -406,9 +454,29 @@ export default function useRoom(token) {
             }
           }
 
-          // Sync audio levels to state for meter bars.
+          // Sync audio levels + stats to state.
           setAudioLevels({ ...audioLevelsRef.current });
           setLocalMicLevel(rmsToLevel(localLevelRef.current));
+
+          // Stats: compute KB/s from 200ms window, reset accumulator.
+          const s = statsRef.current;
+          const voiceKbps = (s.voiceBytesWindow / 200) * (1000 / 1024); // bytes in 200ms → KB/s
+          const screenKbps = (s.screenBytesWindow / 200) * (1000 / 1024);
+          const screenFps = s.screenPktsWindow * 5; // packets in 200ms × 5 = per second
+          setVoiceStats({
+            packets: s.voicePkts,
+            kbps: Math.round(voiceKbps * 10) / 10,
+            totalMB: Math.round(s.voiceBytes / (1024 * 1024) * 100) / 100,
+          });
+          setScreenStats({
+            packets: s.screenPkts,
+            fps: Math.round(screenFps),
+            kbps: Math.round(screenKbps * 10) / 10,
+            totalMB: Math.round(s.screenBytes / (1024 * 1024) * 100) / 100,
+          });
+          s.voiceBytesWindow = 0;
+          s.screenPktsWindow = 0;
+          s.screenBytesWindow = 0;
         }, 200);
       } catch (err) {
         if (!cancelled) {
@@ -559,6 +627,12 @@ export default function useRoom(token) {
       if (playbackCtxRef.current) {
         try { playbackCtxRef.current.close(); } catch { /* ignore */ }
         playbackCtxRef.current = null;
+      }
+
+      // Cancel pending screen rAF
+      if (screenRafRef.current) {
+        cancelAnimationFrame(screenRafRef.current);
+        screenRafRef.current = null;
       }
 
       // Stop screen share
@@ -854,5 +928,7 @@ export default function useRoom(token) {
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
+    voiceStats,
+    screenStats,
   };
 }

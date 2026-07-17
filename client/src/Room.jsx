@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import useRoom from './hooks/useRoom';
 import ParticipantList from './ParticipantList';
 import Controls from './Controls';
 import ScreenShareViewer from './ScreenShareViewer';
+import StatsPanel from './StatsPanel';
 
 export default function Room({ token, onLeave }) {
   const {
@@ -25,6 +26,8 @@ export default function Room({ token, onLeave }) {
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
+    voiceStats,
+    screenStats,
   } = useRoom(token);
 
   const handleShareScreen = useCallback(() => {
@@ -34,6 +37,8 @@ export default function Room({ token, onLeave }) {
       startScreenShare();
     }
   }, [isSharingScreen, startScreenShare, stopScreenShare]);
+
+  const [showStats, setShowStats] = useState(false);
 
   const handleLeave = useCallback(() => {
     leaveRoom();
@@ -113,6 +118,14 @@ export default function Room({ token, onLeave }) {
       <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
         <span className="text-[10px] text-gray-700 select-none">{__APP_VERSION__}</span>
       </div>
+
+      {/* Stats overlay */}
+      <StatsPanel
+        voiceStats={voiceStats}
+        screenStats={screenStats}
+        visible={showStats}
+        onToggle={() => setShowStats((v) => !v)}
+      />
     </div>
   );
 }

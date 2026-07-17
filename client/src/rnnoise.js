@@ -29,10 +29,12 @@ export async function initRnnoise() {
 export function denoiseFrame(frame) {
   if (!_enabled || !denoiseState) return frame;
 
-  // Split 960 samples into 2 × 480
+  // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
   const subA = frame.subarray(0, 480);
   const subB = frame.subarray(480, 960);
 
+  // processFrame denoises in-place. The neural net already attenuates
+  // non-voice sounds — no hard gating needed (VAD cut was too aggressive).
   denoiseState.processFrame(subA);
   denoiseState.processFrame(subB);
 
