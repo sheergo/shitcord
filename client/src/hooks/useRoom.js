@@ -755,7 +755,7 @@ export default function useRoom(token) {
         };
       }
 
-      // Capture frames at 15 FPS (was 5 FPS)
+      // Capture frames at 30 FPS
       screenIntervalRef.current = setInterval(() => {
         if (!screenVideoRef.current || !screenCanvasRef.current) return;
         ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
@@ -779,7 +779,7 @@ export default function useRoom(token) {
           'image/jpeg',
           0.4,
         );
-      }, 67);
+      }, 33);
 
       // Stop sharing when user clicks browser's "Stop sharing" button
       stream.getVideoTracks()[0].addEventListener('ended', () => {
