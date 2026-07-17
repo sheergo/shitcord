@@ -31,30 +31,17 @@ export async function initRnnoise() {
 export function denoiseFrame(frame) {
   if (!_enabled || !denoiseState) return frame;
 
-  // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
+  // RNNoise expects 16-bit PCM (values ~±32768), but we have Float32 [-1, 1].
+  // Scale up before processing, scale back after.
+  const scale = 32768;
+  for (let i = 0; i < 960; i++) frame[i] *= scale;
+
+  // Split into 2 × 480 (RNNoise works on 10ms frames at 48kHz).
   denoiseState.processFrame(frame.subarray(0, 480));
   denoiseState.processFrame(frame.subarray(480, 960));
 
-  // Post-RNNoise adaptive gate.
-  // Compute RMS of denoised audio.
-  let sum = 0;
-  for (let i = 0; i < 960; i++) sum += frame[i] * frame[i];
-  const rms = Math.sqrt(sum / 960);
-
-  const closeThresh = Math.max(_noiseFloor * GATE_CLOSE, MIN_THRESHOLD);
-  const openThresh = Math.max(_noiseFloor * GATE_OPEN, MIN_THRESHOLD * 2);
-
-  if (_gated) {
-    if (rms > openThresh) _gated = false;
-  } else {
-    if (rms < closeThresh) {
-      _gated = true;
-      // Update noise floor from noise-only frames.
-      _noiseFloor = _noiseFloor * (1 - EMA_ALPHA) + rms * EMA_ALPHA;
-    }
-  }
-
-  if (_gated) frame.fill(0);
+  // Scale back to Float32 [-1, 1].
+  for (let i = 0; i < 960; i++) frame[i] /= scale;
 
   return frame;
 }
