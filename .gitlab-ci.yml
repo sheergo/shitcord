@@ -31,9 +31,9 @@ deploy:
       ssh -p 2459 -o StrictHostKeyChecking=accept-new ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
         set -e
         cd ~/shitcord
-        docker compose down
-        docker compose up --build -d
-        docker compose ps
+        docker-compose down
+        docker-compose up --build -d
+        docker-compose ps
       DEPLOY
 
       echo "==> Deployed"
