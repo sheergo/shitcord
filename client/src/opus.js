@@ -13,18 +13,22 @@ export async function initOpus() {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    // Defaults: 48kHz, stereo, 20ms (960 samples), Audio application.
-    // We override to mono, VOIP-optimized, 32kbps, with FEC.
+    // Explicit 48kHz to match AudioContext sample rate.
+    // Mono VOIP: VBR with DTX for quality and bandwidth efficiency,
+    // FEC + PLC for loss resilience, max complexity for best compression.
     encoder = await createEncoder({
       channels: 1,
+      sampleRate: 48000,
       application: Application.Voip,
       bitrate: 32000,
-      complexity: 7,
+      complexity: 10,
+      dtx: true,
       fec: true,
       packetLossPercent: 10,
       signal: Signal.Voice,
+      vbr: true,
     });
-    decoder = await createDecoder({ channels: 1 });
+    decoder = await createDecoder({ channels: 1, sampleRate: 48000 });
     return { encoder, decoder };
   })();
 

@@ -287,7 +287,7 @@ export default function useRoom(token) {
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            sampleRate: 24000,
+            sampleRate: 48000,
             channelCount: 1,
             noiseSuppression: true,
             echoCancellation: true,
@@ -296,54 +296,43 @@ export default function useRoom(token) {
         if (cancelled) return;
         localStreamRef.current = stream;
 
-        const audioCtx = new AudioContext();
+        const audioCtx = new AudioContext({ sampleRate: 48000 });
         audioContextRef.current = audioCtx;
 
         const source = audioCtx.createMediaStreamSource(stream);
-        const processor = audioCtx.createScriptProcessor(1024, 1, 1);
-        processorRef.current = processor;
-
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
 
-        // Build audio graph: source -> processor -> (silent gain) -> destination
-        // and source -> analyser (parallel)
+        // Load the AudioWorklet processor from public/.
+        // AudioWorklet must be a standalone file — it can't run bundled code.
+        await audioCtx.audioWorklet.addModule('/opus-worklet.js');
+        const workletNode = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
+        processorRef.current = workletNode;
+
+        // Audio graph: source -> workletNode -> silentGain -> destination
+        // and source -> analyser (parallel). The worklet outputs silence.
         const silentGain = audioCtx.createGain();
         silentGain.gain.value = 0;
 
-        source.connect(processor);
-        processor.connect(silentGain);
+        source.connect(workletNode);
+        workletNode.connect(silentGain);
         silentGain.connect(audioCtx.destination);
         source.connect(analyser);
 
-        // Ring buffer: ScriptProcessorNode gives 1024 samples (power of 2),
-        // but Opus needs exactly 960 (20ms at 48kHz). Accumulate and slice.
-        let pcmBuffer = new Float32Array(0);
-
-        processor.onaudioprocess = (event) => {
+        // The worklet posts full 960-sample Float32Array frames.
+        // Encode each into an Opus packet and send via WebSocket.
+        workletNode.port.onmessage = (event) => {
           if (cancelled) return;
           if (isMutedRef.current || isDeafenedRef.current) return;
 
-          const input = event.inputBuffer.getChannelData(0);
-          const combined = new Float32Array(pcmBuffer.length + input.length);
-          combined.set(pcmBuffer);
-          combined.set(input, pcmBuffer.length);
-          pcmBuffer = combined;
-
-          // Encode all complete 960-sample Opus frames
-          while (pcmBuffer.length >= 960) {
-            const frame = pcmBuffer.subarray(0, 960);
-            pcmBuffer = pcmBuffer.subarray(960);
-            try {
-              const packet = encodeOpus(frame);
-              if (ws.readyState === WebSocket.OPEN) {
-                // Copy packet to a fresh buffer (it lives in WASM heap)
-                const data = new Uint8Array(packet);
-                ws.send(data.buffer);
-              }
-            } catch {
-              // Opus encode failed — skip this frame
+          try {
+            const packet = encodeOpus(event.data);
+            if (ws.readyState === WebSocket.OPEN) {
+              const data = new Uint8Array(packet);
+              ws.send(data.buffer);
             }
+          } catch {
+            // Opus encode failed — skip this frame
           }
         };
 
@@ -390,7 +379,7 @@ export default function useRoom(token) {
 
       if (!audioPlayersRef.current[from]) {
         try {
-          const ctx = new AudioContext();
+          const ctx = new AudioContext({ sampleRate: 48000 });
           const gain = ctx.createGain();
           gain.gain.value = computeUserGain(from);
           gain.connect(ctx.destination);
