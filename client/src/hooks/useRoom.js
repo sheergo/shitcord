@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus } from '../opus';
+import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
@@ -295,8 +296,9 @@ export default function useRoom(token) {
     let speakingInterval = null;
     async function setupAudio() {
       try {
-        // Init Opus WASM codec
+        // Init Opus WASM codec + RNNoise WASM
         await initOpus();
+        await initRnnoise();
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -316,18 +318,29 @@ export default function useRoom(token) {
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
 
+        // Compressor: evens out mic levels before encoding.
+        // Fast attack, moderate ratio — voice sounds fuller without pumping.
+        const compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -30;   // dB — compress above quiet speech
+        compressor.knee.value = 12;         // dB — soft knee, smooth transition
+        compressor.ratio.value = 4;         // 4:1 — tame loud peaks
+        compressor.attack.value = 0.003;    // 3ms — catch transients fast
+        compressor.release.value = 0.25;    // 250ms — natural decay
+
         // Load the AudioWorklet processor from public/.
         // AudioWorklet must be a standalone file — it can't run bundled code.
         await audioCtx.audioWorklet.addModule('/opus-worklet.js');
         const workletNode = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
         processorRef.current = workletNode;
 
-        // Audio graph: source -> workletNode -> silentGain -> destination
-        // and source -> analyser (parallel). The worklet outputs silence.
+        // Audio graph: source -> compressor -> workletNode -> silentGain -> destination
+        // and source -> analyser (parallel, raw input for speaking detection).
+        // The worklet outputs silence.
         const silentGain = audioCtx.createGain();
         silentGain.gain.value = 0;
 
-        source.connect(workletNode);
+        source.connect(compressor);
+        compressor.connect(workletNode);
         workletNode.connect(silentGain);
         silentGain.connect(audioCtx.destination);
         source.connect(analyser);
@@ -351,7 +364,8 @@ export default function useRoom(token) {
           if (isMutedRef.current || isDeafenedRef.current) return;
 
           try {
-            const opusPacket = encodeOpus(event.data);
+            const pcm = denoiseFrame(event.data);
+            const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
           } catch {
             // Opus encode failed — skip this frame
@@ -585,8 +599,9 @@ export default function useRoom(token) {
         screenAudioCtxRef.current = null;
       }
 
-      // Free Opus WASM
+      // Free Opus + RNNoise WASM
       try { freeOpus(); } catch { /* ignore */ }
+      try { freeRnnoise(); } catch { /* ignore */ }
 
       // Close WebSocket
       if (

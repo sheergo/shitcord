@@ -12,6 +12,10 @@ class OpusCaptureProcessor extends AudioWorkletProcessor {
     super();
     this._buffer = new Float32Array(960);
     this._offset = 0;
+    // Noise gate threshold: ~-50 dBFS. Typical room tone / fan hum sits
+    // around -60 to -55 dBFS; quiet speech starts at -40 dBFS. This gates
+    // background noise without clipping speech.
+    this._gateThreshold = 0.005;
   }
 
   process(inputs, outputs) {
@@ -31,10 +35,16 @@ class OpusCaptureProcessor extends AudioWorkletProcessor {
       consumed += toCopy;
 
       if (this._offset >= 960) {
-        // Full 20ms frame ready — copy and post to main thread.
-        // Float32Array.slice() copies the backing buffer; the ~3.8 KB copy
-        // is structured-cloned across the worker boundary automatically.
-        this.port.postMessage(this._buffer.slice());
+        // Noise gate: compute RMS, silence frame if below threshold.
+        let sum = 0;
+        for (let i = 0; i < 960; i++) {
+          sum += this._buffer[i] * this._buffer[i];
+        }
+        const rms = Math.sqrt(sum / 960);
+        const frame = rms < this._gateThreshold
+          ? new Float32Array(960)  // silence — background noise gated
+          : this._buffer.slice();  // real audio — copy and post
+        this.port.postMessage(frame);
         this._offset = 0;
       }
     }
