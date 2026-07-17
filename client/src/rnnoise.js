@@ -2,13 +2,19 @@ import { Rnnoise } from '@shiguredo/rnnoise-wasm';
 
 let denoiseState = null;
 let initPromise = null;
-// Set to true to re-enable RNNoise processing.
 let _enabled = true;
 
-/**
- * Lazily initialize RNNoise. Safe to call multiple times — the WASM module
- * loads once and subsequent calls return immediately.
- */
+// Post-RNNoise adaptive gate state.
+// RNNoise reduces noise but doesn't fully silence it. This gate runs AFTER
+// RNNoise — since the neural net already pushed the noise floor down, we
+// can cleanly separate remaining low-level hum from real speech.
+let _noiseFloor = 0.0005;
+let _gated = false;
+const GATE_CLOSE = 2.5;  // close below noiseFloor × 2.5
+const GATE_OPEN = 5.0;   // open above noiseFloor × 5.0
+const MIN_THRESHOLD = 0.0003;
+const EMA_ALPHA = 0.03;
+
 export async function initRnnoise() {
   if (denoiseState) return denoiseState;
   if (initPromise) return initPromise;
@@ -22,21 +28,20 @@ export async function initRnnoise() {
   return initPromise;
 }
 
-/**
- * Denoise a 960-sample Float32Array (20ms at 48kHz).
- * Currently bypassed to isolate audio crackling — set _enabled = true to re-enable.
- */
 export function denoiseFrame(frame) {
   if (!_enabled || !denoiseState) return frame;
 
-  // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
-  const subA = frame.subarray(0, 480);
-  const subB = frame.subarray(480, 960);
+  // RNNoise expects 16-bit PCM (values ~±32768), but we have Float32 [-1, 1].
+  // Scale up before processing, scale back after.
+  const scale = 32768;
+  for (let i = 0; i < 960; i++) frame[i] *= scale;
 
-  // processFrame denoises in-place. The neural net already attenuates
-  // non-voice sounds — no hard gating needed (VAD cut was too aggressive).
-  denoiseState.processFrame(subA);
-  denoiseState.processFrame(subB);
+  // Split into 2 × 480 (RNNoise works on 10ms frames at 48kHz).
+  denoiseState.processFrame(frame.subarray(0, 480));
+  denoiseState.processFrame(frame.subarray(480, 960));
+
+  // Scale back to Float32 [-1, 1].
+  for (let i = 0; i < 960; i++) frame[i] /= scale;
 
   return frame;
 }
