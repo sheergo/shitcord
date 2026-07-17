@@ -22,6 +22,7 @@ export default function Room({ token, onLeave }) {
     setUserVolume,
     toggleUserMute,
     isUserMuted,
+    setScreenAudioVolume,
   } = useRoom(token);
 
   const handleShareScreen = useCallback(() => {
@@ -79,7 +80,7 @@ export default function Room({ token, onLeave }) {
       {/* Main area: screen share + sidebar */}
       <div className="flex-1 flex overflow-hidden">
         {/* Screen share area */}
-        <ScreenShareViewer screenTrack={screenTrack} />
+        <ScreenShareViewer screenTrack={screenTrack} onVolumeChange={setScreenAudioVolume} />
 
         {/* Sidebar */}
         <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
