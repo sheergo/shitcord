@@ -15,6 +15,8 @@ export default function useRoom(token) {
   const [isDeafened, setIsDeafened] = useState(() => {
     try { return localStorage.getItem('voxroom_deafened') === 'true'; } catch { return false; }
   });
+  const [audioLevels, setAudioLevels] = useState({});
+  const [localMicLevel, setLocalMicLevel] = useState(0);
   const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
@@ -36,6 +38,8 @@ export default function useRoom(token) {
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
+  const audioLevelsRef = useRef({});
+  const localLevelRef = useRef(0);
   const remoteVolumeRef = useRef(1.0);
   const userVolumeRef = useRef((() => {
     try {
@@ -54,6 +58,17 @@ export default function useRoom(token) {
       return settings.gain * remoteVolumeRef.current;
     }
     return remoteVolumeRef.current;
+  }
+
+  // Compute RMS from a Float32Array PCM frame.
+  function computeRms(pcm) {
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+    return Math.sqrt(sum / pcm.length);
+  }
+  // Map RMS (0..~0.3) to a 0-100 level for display.
+  function rmsToLevel(rms) {
+    return Math.min(100, Math.round(rms * 2000));
   }
 
   useEffect(() => {
@@ -365,6 +380,9 @@ export default function useRoom(token) {
 
           try {
             const pcm = denoiseFrame(event.data);
+            const rms = computeRms(pcm);
+            localLevelRef.current = rms;
+            audioLevelsRef.current[nicknameRef.current] = rms;
             const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
           } catch {
@@ -372,7 +390,7 @@ export default function useRoom(token) {
           }
         };
 
-        // Speaking detection
+        // Speaking detection + audio level sync
         speakingInterval = setInterval(() => {
           if (cancelled) return;
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
@@ -391,6 +409,10 @@ export default function useRoom(token) {
               ws.send(JSON.stringify({ type: 'speaking' }));
             }
           }
+
+          // Sync audio levels to state for meter bars.
+          setAudioLevels({ ...audioLevelsRef.current });
+          setLocalMicLevel(rmsToLevel(localLevelRef.current));
         }, 200);
       } catch (err) {
         if (!cancelled) {
@@ -438,6 +460,9 @@ export default function useRoom(token) {
         const sampleRate = player.ctx.sampleRate;
         const buffer = player.ctx.createBuffer(1, float32.length, sampleRate);
         buffer.getChannelData(0).set(float32);
+
+        // Track remote audio level for the meter bar.
+        audioLevelsRef.current[from] = computeRms(float32);
 
         // Cap queue at 3 chunks (~60ms). Opus PLC handles rare drops seamlessly.
         const MAX_QUEUE = 3;
@@ -867,5 +892,7 @@ export default function useRoom(token) {
     toggleUserMute,
     isUserMuted,
     setScreenAudioVolume,
+    audioLevels,
+    localMicLevel,
   };
 }

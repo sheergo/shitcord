@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export default function Controls({ isMuted, onToggleMute, isDeafened, onToggleDeafen, onShareScreen, isSharing, onLeave, onVolumeChange }) {
+export default function Controls({ isMuted, onToggleMute, isDeafened, onToggleDeafen, onShareScreen, isSharing, onLeave, onVolumeChange, micLevel }) {
   const [volume, setVolume] = useState(100);
 
   function handleVolumeChange(value) {
@@ -23,6 +23,20 @@ export default function Controls({ isMuted, onToggleMute, isDeafened, onToggleDe
       >
         {isMuted || isDeafened ? '🔇' : '🎤'} {isMuted ? 'Unmute' : 'Mute'}
       </button>
+
+      {/* Mic level indicator */}
+      <div className="flex flex-col items-center gap-0.5" title={`Mic level: ${micLevel || 0}`}>
+        <div className="w-10 h-2 bg-gray-800 rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-150"
+            style={{
+              width: `${Math.min(100, micLevel || 0)}%`,
+              backgroundColor: (micLevel || 0) < 20 ? '#22c55e' : (micLevel || 0) < 60 ? '#eab308' : '#ef4444',
+            }}
+          />
+        </div>
+        <span className="text-[9px] text-gray-600">mic</span>
+      </div>
 
       <button
         onClick={onToggleDeafen}

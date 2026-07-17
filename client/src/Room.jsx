@@ -23,6 +23,8 @@ export default function Room({ token, onLeave }) {
     toggleUserMute,
     isUserMuted,
     setScreenAudioVolume,
+    audioLevels,
+    localMicLevel,
   } = useRoom(token);
 
   const handleShareScreen = useCallback(() => {
@@ -86,6 +88,7 @@ export default function Room({ token, onLeave }) {
         <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
           <ParticipantList
             participants={participants}
+            audioLevels={audioLevels}
             onSetUserVolume={setUserVolume}
             onToggleUserMute={toggleUserMute}
             isUserMuted={isUserMuted}
@@ -103,6 +106,7 @@ export default function Room({ token, onLeave }) {
         isSharing={isSharingScreen}
         onLeave={handleLeave}
         onVolumeChange={setRemoteVolume}
+        micLevel={localMicLevel}
       />
 
       {/* Version indicator — bottom-left */}

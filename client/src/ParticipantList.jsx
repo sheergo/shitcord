@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-export default function ParticipantList({ participants, onSetUserVolume, onToggleUserMute, isUserMuted }) {
+export default function ParticipantList({ participants, audioLevels, onSetUserVolume, onToggleUserMute, isUserMuted }) {
   const [contextMenu, setContextMenu] = useState(null); // { x, y, nickname } or null
   const [userVolumes, setUserVolumes] = useState({}); // local slider state
   const menuRef = useRef(null);
@@ -59,6 +59,21 @@ export default function ParticipantList({ participants, onSetUserVolume, onToggl
           <span className="flex-1 truncate">
             {p.nickname || 'Unknown'}
             {p.isLocal ? ' (you)' : ''}
+            {/* Audio level meter bar */}
+            {audioLevels && audioLevels[p.nickname] !== undefined && (
+              <span
+                className="block mt-1 h-1 rounded-full transition-all duration-150"
+                style={{
+                  width: `${Math.min(100, (audioLevels[p.nickname] || 0) * 2000)}%`,
+                  backgroundColor: (() => {
+                    const pct = Math.min(100, (audioLevels[p.nickname] || 0) * 2000);
+                    if (pct < 20) return '#22c55e';
+                    if (pct < 60) return '#eab308';
+                    return '#ef4444';
+                  })(),
+                }}
+              />
+            )}
           </span>
           {p.latency != null && (
             <span className={`text-xs ml-1 ${p.latency < 100 ? 'text-green-400' : p.latency < 250 ? 'text-yellow-400' : 'text-red-400'}`}>
