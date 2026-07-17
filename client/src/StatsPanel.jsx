@@ -17,7 +17,7 @@ export default function StatsPanel({ voiceStats, screenStats, visible, onToggle 
       <div className="fixed inset-0 z-40" onClick={onToggle} />
 
       {/* Stats panel */}
-      <div className="fixed top-4 right-4 z-50 w-56 bg-gray-900/95 border border-gray-700 rounded-lg shadow-xl p-3 text-xs">
+      <div className="fixed bottom-4 right-4 z-50 w-56 bg-gray-900/95 border border-gray-700 rounded-lg shadow-xl p-3 text-xs">
         <div className="flex items-center justify-between mb-2">
           <span className="font-semibold text-gray-300">Stats</span>
           <button

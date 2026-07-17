@@ -17,10 +17,10 @@ class OpusCaptureProcessor extends AudioWorkletProcessor {
 
     // Adaptive noise gate with hysteresis.
     this._noiseFloor = 0.001;
-    this._closeRatio = 2.5;  // gate closes (silence) below noiseFloor × 2.5
-    this._openRatio = 4.0;   // gate opens (audio) above noiseFloor × 4.0
+    this._closeRatio = 2.0;  // gate closes (silence) below noiseFloor × 2.0
+    this._openRatio = 5.0;   // gate opens (audio) above noiseFloor × 5.0
     this._minThreshold = 0.0005;
-    this._emaAlpha = 0.05;
+    this._emaAlpha = 0.08;   // faster adaptation (~250ms time constant)
     this._gated = false;     // current gate state: true = silencing
   }
 
