@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus } from '../opus';
+import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
@@ -295,8 +296,9 @@ export default function useRoom(token) {
     let speakingInterval = null;
     async function setupAudio() {
       try {
-        // Init Opus WASM codec
+        // Init Opus WASM codec + RNNoise WASM
         await initOpus();
+        await initRnnoise();
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -362,7 +364,8 @@ export default function useRoom(token) {
           if (isMutedRef.current || isDeafenedRef.current) return;
 
           try {
-            const opusPacket = encodeOpus(event.data);
+            const pcm = denoiseFrame(event.data);
+            const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
           } catch {
             // Opus encode failed — skip this frame
@@ -596,8 +599,9 @@ export default function useRoom(token) {
         screenAudioCtxRef.current = null;
       }
 
-      // Free Opus WASM
+      // Free Opus + RNNoise WASM
       try { freeOpus(); } catch { /* ignore */ }
+      try { freeRnnoise(); } catch { /* ignore */ }
 
       // Close WebSocket
       if (
