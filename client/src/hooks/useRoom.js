@@ -333,14 +333,15 @@ export default function useRoom(token) {
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
 
-        // Compressor: evens out mic levels before encoding.
-        // Fast attack, moderate ratio — voice sounds fuller without pumping.
+        // Compressor: aggressive leveling before encoding.
+        // Lower threshold, higher ratio, faster release — voice stays
+        // consistently loud without pumping.
         const compressor = audioCtx.createDynamicsCompressor();
-        compressor.threshold.value = -30;   // dB — compress above quiet speech
-        compressor.knee.value = 12;         // dB — soft knee, smooth transition
-        compressor.ratio.value = 4;         // 4:1 — tame loud peaks
-        compressor.attack.value = 0.010;    // 10ms — smooth, avoids clipping
-        compressor.release.value = 0.25;    // 250ms — natural decay
+        compressor.threshold.value = -36;   // dB — catch quieter speech too
+        compressor.knee.value = 6;          // dB — harder knee, more compression
+        compressor.ratio.value = 6;         // 6:1 — aggressive peak taming
+        compressor.attack.value = 0.005;    // 5ms — fast but won't clip
+        compressor.release.value = 0.15;    // 150ms — quick recovery
 
         // Load the AudioWorklet processor from public/.
         // AudioWorklet must be a standalone file — it can't run bundled code.
