@@ -4,17 +4,20 @@ stages:
 deploy:
   stage: deploy
   image: alpine:latest
+  variables:
+    SSH_PORT: "${VPS_PORT:-2459}"
+    SSH_OPTS: "-o StrictHostKeyChecking=accept-new"
   before_script:
     - apk add --no-cache openssh-client rsync
     - mkdir -p ~/.ssh
     - echo "$VPS_SSH_KEY" > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
-    - ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+    - ssh-keyscan -p "$SSH_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
   script:
     - |
       echo "==> Syncing source to VPS"
       rsync -avz --delete \
-        -e "ssh -p ${VPS_PORT:-2459}" \
+        -e "ssh -p $SSH_PORT $SSH_OPTS" \
         --exclude='node_modules' \
         --exclude='client/node_modules' \
         --exclude='server/node_modules' \
@@ -28,7 +31,7 @@ deploy:
         ${VPS_USER}@${VPS_HOST}:~/shitcord/
 
       echo "==> Rebuilding and restarting on VPS"
-      ssh -p ${VPS_PORT:-2459} ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
+      ssh -p "$SSH_PORT" $SSH_OPTS ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
         set -e
         cd ~/shitcord
         docker compose down
