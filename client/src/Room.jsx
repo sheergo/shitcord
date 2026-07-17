@@ -104,6 +104,11 @@ export default function Room({ token, onLeave }) {
         onLeave={handleLeave}
         onVolumeChange={setRemoteVolume}
       />
+
+      {/* Version indicator — bottom-left */}
+      <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
+        <span className="text-[10px] text-gray-700 select-none">{__APP_VERSION__}</span>
+      </div>
     </div>
   );
 }
