@@ -316,18 +316,29 @@ export default function useRoom(token) {
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
 
+        // Compressor: evens out mic levels before encoding.
+        // Fast attack, moderate ratio — voice sounds fuller without pumping.
+        const compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -30;   // dB — compress above quiet speech
+        compressor.knee.value = 12;         // dB — soft knee, smooth transition
+        compressor.ratio.value = 4;         // 4:1 — tame loud peaks
+        compressor.attack.value = 0.003;    // 3ms — catch transients fast
+        compressor.release.value = 0.25;    // 250ms — natural decay
+
         // Load the AudioWorklet processor from public/.
         // AudioWorklet must be a standalone file — it can't run bundled code.
         await audioCtx.audioWorklet.addModule('/opus-worklet.js');
         const workletNode = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
         processorRef.current = workletNode;
 
-        // Audio graph: source -> workletNode -> silentGain -> destination
-        // and source -> analyser (parallel). The worklet outputs silence.
+        // Audio graph: source -> compressor -> workletNode -> silentGain -> destination
+        // and source -> analyser (parallel, raw input for speaking detection).
+        // The worklet outputs silence.
         const silentGain = audioCtx.createGain();
         silentGain.gain.value = 0;
 
-        source.connect(workletNode);
+        source.connect(compressor);
+        compressor.connect(workletNode);
         workletNode.connect(silentGain);
         silentGain.connect(audioCtx.destination);
         source.connect(analyser);

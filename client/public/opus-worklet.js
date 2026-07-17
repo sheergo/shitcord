@@ -15,7 +15,7 @@ class OpusCaptureProcessor extends AudioWorkletProcessor {
     // Noise gate threshold: ~-50 dBFS. Typical room tone / fan hum sits
     // around -60 to -55 dBFS; quiet speech starts at -40 dBFS. This gates
     // background noise without clipping speech.
-    this._gateThreshold = 0.003;
+    this._gateThreshold = 0.005;
   }
 
   process(inputs, outputs) {
