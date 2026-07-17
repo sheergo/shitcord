@@ -29,12 +29,20 @@ export async function initRnnoise() {
 export function denoiseFrame(frame) {
   if (!_enabled || !denoiseState) return frame;
 
-  // Split 960 samples into 2 × 480
+  // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
   const subA = frame.subarray(0, 480);
   const subB = frame.subarray(480, 960);
 
-  denoiseState.processFrame(subA);
-  denoiseState.processFrame(subB);
+  // processFrame denoises in-place AND returns VAD (0–1, higher = speech).
+  const vadA = denoiseState.processFrame(subA);
+  const vadB = denoiseState.processFrame(subB);
+
+  // If both 10ms halves are clearly non-voice (keyboard click, desk bump,
+  // background noise), silence the entire 20ms frame. This is far smarter
+  // than amplitude gating — the neural net knows what speech looks like.
+  if (vadA < 0.3 && vadB < 0.3) {
+    frame.fill(0);
+  }
 
   return frame;
 }
