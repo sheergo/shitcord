@@ -9,21 +9,12 @@ deploy:
     - mkdir -p ~/.ssh
     - echo "$VPS_SSH_KEY" > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
-    - |
-      cat > ~/.ssh/config << EOF
-      Host vps
-        HostName ${VPS_HOST}
-        User ${VPS_USER}
-        Port ${VPS_PORT:-2459}
-        StrictHostKeyChecking accept-new
-        IdentityFile ~/.ssh/id_rsa
-      EOF
-    - chmod 600 ~/.ssh/config
+    - ssh-keyscan -p ${VPS_PORT:-2459} -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
   script:
     - |
       echo "==> Syncing source to VPS"
       rsync -avz --delete \
-        -e "ssh vps" \
+        -e 'ssh -p ${VPS_PORT:-2459} -o StrictHostKeyChecking=accept-new' \
         --exclude='node_modules' \
         --exclude='client/node_modules' \
         --exclude='server/node_modules' \
@@ -34,10 +25,10 @@ deploy:
         --exclude='.superpowers' \
         --exclude='client/dist' \
         $CI_PROJECT_DIR/ \
-        vps:~/shitcord/
+        ${VPS_USER}@${VPS_HOST}:~/shitcord/
 
       echo "==> Rebuilding and restarting on VPS"
-      ssh vps << 'DEPLOY'
+      ssh -p ${VPS_PORT:-2459} -o StrictHostKeyChecking=accept-new ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
         set -e
         cd ~/shitcord
         docker compose down
