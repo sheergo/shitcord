@@ -14,8 +14,11 @@ export async function initRnnoise() {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
+    console.log('[RNNoise] Loading WASM module...');
     const rnnoise = await Rnnoise.load();
+    console.log('[RNNoise] Loaded. Creating denoise state...');
     denoiseState = rnnoise.createDenoiseState();
+    console.log('[RNNoise] Ready. Frame size:', rnnoise.frameSize);
     return denoiseState;
   })();
 
@@ -26,15 +29,24 @@ export async function initRnnoise() {
  * Denoise a 960-sample Float32Array (20ms at 48kHz).
  * Currently bypassed to isolate audio crackling — set _enabled = true to re-enable.
  */
+let _callCount = 0;
 export function denoiseFrame(frame) {
-  if (!_enabled || !denoiseState) return frame;
+  _callCount++;
+  // Log once every 50 frames (~1 second)
+  if (_callCount % 50 === 0) {
+    console.log('[RNNoise] denoiseFrame called', _callCount, 'times, enabled:', _enabled, 'ready:', !!denoiseState);
+  }
+
+  if (!_enabled || !denoiseState) {
+    if (_callCount === 1) console.warn('[RNNoise] NOT processing — enabled:', _enabled, 'state:', !!denoiseState);
+    return frame;
+  }
 
   // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
   const subA = frame.subarray(0, 480);
   const subB = frame.subarray(480, 960);
 
-  // processFrame denoises in-place. The neural net already attenuates
-  // non-voice sounds — no hard gating needed (VAD cut was too aggressive).
+  // processFrame denoises in-place.
   denoiseState.processFrame(subA);
   denoiseState.processFrame(subB);
 
