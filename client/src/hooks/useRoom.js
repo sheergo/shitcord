@@ -564,7 +564,7 @@ export default function useRoom(token) {
 
       // Stop screen share
       if (screenIntervalRef.current) {
-        clearInterval(screenIntervalRef.current);
+        clearTimeout(screenIntervalRef.current);
         screenIntervalRef.current = null;
       }
       if (screenVideoRef.current) {
@@ -755,13 +755,17 @@ export default function useRoom(token) {
         };
       }
 
-      // Capture frames at 30 FPS
-      screenIntervalRef.current = setInterval(() => {
+      // Self-scheduling capture loop at 30 FPS.
+      // Each frame waits for the previous encode+send to finish before
+      // scheduling the next — prevents overlapping toBlob reads and
+      // the indefinite queue buildup that setInterval causes.
+      function captureFrame() {
         if (!screenVideoRef.current || !screenCanvasRef.current) return;
+        if (!screenStreamRef.current) return; // stopped
         ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
         canvas.toBlob(
           (blob) => {
-            if (!blob) return;
+            if (!blob) { scheduleNext(); return; }
             const reader = new FileReader();
             reader.onloadend = () => {
               const base64 = reader.result.split(',')[1];
@@ -773,13 +777,19 @@ export default function useRoom(token) {
                   JSON.stringify({ type: 'screen', data: base64 }),
                 );
               }
+              scheduleNext();
             };
             reader.readAsDataURL(blob);
           },
           'image/jpeg',
           0.4,
         );
-      }, 33);
+      }
+      function scheduleNext() {
+        if (!screenStreamRef.current) return; // stopped
+        screenIntervalRef.current = setTimeout(captureFrame, 33);
+      }
+      scheduleNext();
 
       // Stop sharing when user clicks browser's "Stop sharing" button
       stream.getVideoTracks()[0].addEventListener('ended', () => {
@@ -794,7 +804,7 @@ export default function useRoom(token) {
 
   const stopScreenShare = useCallback(() => {
     if (screenIntervalRef.current) {
-      clearInterval(screenIntervalRef.current);
+      clearTimeout(screenIntervalRef.current);
       screenIntervalRef.current = null;
     }
     if (screenVideoRef.current) {
