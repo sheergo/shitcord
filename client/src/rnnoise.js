@@ -2,6 +2,8 @@ import { Rnnoise } from '@shiguredo/rnnoise-wasm';
 
 let denoiseState = null;
 let initPromise = null;
+// Set to true to re-enable RNNoise processing.
+let _enabled = true;
 
 /**
  * Lazily initialize RNNoise. Safe to call multiple times — the WASM module
@@ -22,11 +24,10 @@ export async function initRnnoise() {
 
 /**
  * Denoise a 960-sample Float32Array (20ms at 48kHz).
- * RNNoise works on 480-sample frames (10ms), so we split → denoise → recombine.
- * Processes in-place — the input array is mutated and returned.
+ * Currently bypassed to isolate audio crackling — set _enabled = true to re-enable.
  */
 export function denoiseFrame(frame) {
-  if (!denoiseState) return frame;
+  if (!_enabled || !denoiseState) return frame;
 
   // Split 960 samples into 2 × 480
   const subA = frame.subarray(0, 480);

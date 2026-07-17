@@ -14,13 +14,13 @@ export async function initOpus() {
 
   initPromise = (async () => {
     // Explicit 48kHz to match AudioContext sample rate.
-    // Mono VOIP, CBR 32kbps — predictable quality, no DTX/VBR artifacts.
+    // Mono VOIP, CBR 64kbps — Discord-equivalent quality.
     // FEC + PLC for loss resilience, max complexity for best compression.
     encoder = await createEncoder({
       channels: 1,
       sampleRate: 48000,
       application: Application.Voip,
-      bitrate: 32000,
+      bitrate: 64000,
       complexity: 10,
       dtx: false,
       fec: true,

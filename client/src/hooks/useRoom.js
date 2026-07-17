@@ -339,7 +339,7 @@ export default function useRoom(token) {
         compressor.threshold.value = -30;   // dB — compress above quiet speech
         compressor.knee.value = 12;         // dB — soft knee, smooth transition
         compressor.ratio.value = 4;         // 4:1 — tame loud peaks
-        compressor.attack.value = 0.003;    // 3ms — catch transients fast
+        compressor.attack.value = 0.010;    // 10ms — smooth, avoids clipping
         compressor.release.value = 0.25;    // 250ms — natural decay
 
         // Load the AudioWorklet processor from public/.
