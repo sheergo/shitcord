@@ -33,16 +33,10 @@ export function denoiseFrame(frame) {
   const subA = frame.subarray(0, 480);
   const subB = frame.subarray(480, 960);
 
-  // processFrame denoises in-place AND returns VAD (0–1, higher = speech).
-  const vadA = denoiseState.processFrame(subA);
-  const vadB = denoiseState.processFrame(subB);
-
-  // If both 10ms halves are clearly non-voice (keyboard click, desk bump,
-  // background noise), silence the entire 20ms frame. This is far smarter
-  // than amplitude gating — the neural net knows what speech looks like.
-  if (vadA < 0.3 && vadB < 0.3) {
-    frame.fill(0);
-  }
+  // processFrame denoises in-place. The neural net already attenuates
+  // non-voice sounds — no hard gating needed (VAD cut was too aggressive).
+  denoiseState.processFrame(subA);
+  denoiseState.processFrame(subB);
 
   return frame;
 }

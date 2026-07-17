@@ -260,11 +260,25 @@ export default function useRoom(token) {
 
         case 'screen-started': {
           setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio });
+          // Mark the sharing user in the participant list
+          const updated = participantsRef.current.map((p) => ({
+            ...p,
+            isSharing: p.nickname === msg.nickname,
+          }));
+          participantsRef.current = updated;
+          setParticipants([...updated]);
           break;
         }
 
         case 'screen-stopped': {
           setScreenTrack(null);
+          // Clear sharing flag from all participants
+          const cleared = participantsRef.current.map((p) => ({
+            ...p,
+            isSharing: false,
+          }));
+          participantsRef.current = cleared;
+          setParticipants([...cleared]);
           break;
         }
 
