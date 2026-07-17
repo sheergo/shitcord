@@ -1,21 +1,27 @@
 /**
  * AudioWorklet processor for Opus capture.
  *
- * Accumulates 128-sample chunks (the typical AudioWorklet block size at 48kHz)
- * into 960-sample frames (20ms at 48kHz) and posts them to the main thread.
- * Runs off the main thread so audio capture never glitches under main-thread load.
+ * Accumulates 128-sample blocks into 960-sample frames (20ms at 48kHz),
+ * applies an adaptive noise gate with hysteresis, and posts frames to
+ * the main thread. Runs off the main thread.
  *
- * Output is silent — this processor exists to capture, not to pass through.
+ * Hysteresis: closes at noiseFloor×2.5, opens at noiseFloor×4.0.
+ * This dead zone prevents rapid toggling (crackling) when speech
+ * hovers near the threshold.
  */
 class OpusCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this._buffer = new Float32Array(960);
     this._offset = 0;
-    // Noise gate threshold: ~-50 dBFS. Typical room tone / fan hum sits
-    // around -60 to -55 dBFS; quiet speech starts at -40 dBFS. This gates
-    // background noise without clipping speech.
-    this._gateThreshold = 0.005;
+
+    // Adaptive noise gate with hysteresis.
+    this._noiseFloor = 0.001;
+    this._closeRatio = 2.5;  // gate closes (silence) below noiseFloor × 2.5
+    this._openRatio = 4.0;   // gate opens (audio) above noiseFloor × 4.0
+    this._minThreshold = 0.0005;
+    this._emaAlpha = 0.05;
+    this._gated = false;     // current gate state: true = silencing
   }
 
   process(inputs, outputs) {
@@ -35,28 +41,45 @@ class OpusCaptureProcessor extends AudioWorkletProcessor {
       consumed += toCopy;
 
       if (this._offset >= 960) {
-        // Noise gate: compute RMS, silence frame if below threshold.
+        // Compute RMS.
         let sum = 0;
         for (let i = 0; i < 960; i++) {
           sum += this._buffer[i] * this._buffer[i];
         }
         const rms = Math.sqrt(sum / 960);
-        const frame = rms < this._gateThreshold
-          ? new Float32Array(960)  // silence — background noise gated
-          : this._buffer.slice();  // real audio — copy and post
+
+        // Hysteresis thresholds.
+        const closeThresh = Math.max(this._noiseFloor * this._closeRatio, this._minThreshold);
+        const openThresh = Math.max(this._noiseFloor * this._openRatio, this._minThreshold * 2);
+
+        if (this._gated) {
+          // Currently muted — only open if well above noise floor.
+          if (rms > openThresh) this._gated = false;
+        } else {
+          // Currently open — only close if clearly just noise.
+          if (rms < closeThresh) {
+            this._gated = true;
+            // Update noise-floor estimate from this noise-only frame.
+            this._noiseFloor =
+              this._noiseFloor * (1 - this._emaAlpha) + rms * this._emaAlpha;
+          }
+        }
+
+        const frame = this._gated
+          ? new Float32Array(960)
+          : this._buffer.slice();
+
         this.port.postMessage(frame);
         this._offset = 0;
       }
     }
 
-    // Output silence so the node can be connected to a silent GainNode
-    // without passing audio through.
     const output = outputs[0];
     if (output && output[0]) {
       output[0].fill(0);
     }
 
-    return true; // keep the processor alive
+    return true;
   }
 }
 

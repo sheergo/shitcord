@@ -15,6 +15,8 @@ export default function useRoom(token) {
   const [isDeafened, setIsDeafened] = useState(() => {
     try { return localStorage.getItem('voxroom_deafened') === 'true'; } catch { return false; }
   });
+  const [audioLevels, setAudioLevels] = useState({});
+  const [localMicLevel, setLocalMicLevel] = useState(0);
   const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
@@ -36,6 +38,9 @@ export default function useRoom(token) {
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
+  const audioLevelsRef = useRef({});
+  const playbackCtxRef = useRef(null);
+  const localLevelRef = useRef(0);
   const remoteVolumeRef = useRef(1.0);
   const userVolumeRef = useRef((() => {
     try {
@@ -54,6 +59,17 @@ export default function useRoom(token) {
       return settings.gain * remoteVolumeRef.current;
     }
     return remoteVolumeRef.current;
+  }
+
+  // Compute RMS from a Float32Array PCM frame.
+  function computeRms(pcm) {
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+    return Math.sqrt(sum / pcm.length);
+  }
+  // Map RMS (0..~0.3) to a 0-100 level for display.
+  function rmsToLevel(rms) {
+    return Math.min(100, Math.round(rms * 2000));
   }
 
   useEffect(() => {
@@ -170,13 +186,7 @@ export default function useRoom(token) {
 
           // Clean up audio player for this participant
           if (audioPlayersRef.current[msg.nickname]) {
-            const p = audioPlayersRef.current[msg.nickname];
-            if (p._scheduleTimer) clearTimeout(p._scheduleTimer);
-            try {
-              p.ctx.close();
-            } catch {
-              // ignore
-            }
+            try { audioPlayersRef.current[msg.nickname].gain.disconnect(); } catch { /* ignore */ }
             delete audioPlayersRef.current[msg.nickname];
           }
           // Clean up speaking timeout
@@ -318,14 +328,15 @@ export default function useRoom(token) {
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
 
-        // Compressor: evens out mic levels before encoding.
-        // Fast attack, moderate ratio — voice sounds fuller without pumping.
+        // Compressor: aggressive leveling before encoding.
+        // Lower threshold, higher ratio, faster release — voice stays
+        // consistently loud without pumping.
         const compressor = audioCtx.createDynamicsCompressor();
-        compressor.threshold.value = -30;   // dB — compress above quiet speech
-        compressor.knee.value = 12;         // dB — soft knee, smooth transition
-        compressor.ratio.value = 4;         // 4:1 — tame loud peaks
-        compressor.attack.value = 0.003;    // 3ms — catch transients fast
-        compressor.release.value = 0.25;    // 250ms — natural decay
+        compressor.threshold.value = -36;   // dB — catch quieter speech too
+        compressor.knee.value = 6;          // dB — harder knee, more compression
+        compressor.ratio.value = 6;         // 6:1 — aggressive peak taming
+        compressor.attack.value = 0.005;    // 5ms — fast but won't clip
+        compressor.release.value = 0.15;    // 150ms — quick recovery
 
         // Load the AudioWorklet processor from public/.
         // AudioWorklet must be a standalone file — it can't run bundled code.
@@ -365,6 +376,9 @@ export default function useRoom(token) {
 
           try {
             const pcm = denoiseFrame(event.data);
+            const rms = computeRms(pcm);
+            localLevelRef.current = rms;
+            audioLevelsRef.current[nicknameRef.current] = rms;
             const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
           } catch {
@@ -372,7 +386,7 @@ export default function useRoom(token) {
           }
         };
 
-        // Speaking detection
+        // Speaking detection + audio level sync
         speakingInterval = setInterval(() => {
           if (cancelled) return;
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
@@ -391,6 +405,10 @@ export default function useRoom(token) {
               ws.send(JSON.stringify({ type: 'speaking' }));
             }
           }
+
+          // Sync audio levels to state for meter bars.
+          setAudioLevels({ ...audioLevelsRef.current });
+          setLocalMicLevel(rmsToLevel(localLevelRef.current));
         }, 200);
       } catch (err) {
         if (!cancelled) {
@@ -409,118 +427,91 @@ export default function useRoom(token) {
       }
     }, 5000);
 
-    // ---- Audio playback ----
+    // ---- Audio playback (shared AudioContext, batch-scheduled) ----
+    // Lazy-init one shared playback AudioContext for all remote users.
+    // One clock → zero clock-drift between users. All queued buffers are
+    // scheduled in one batch using ctx.currentTime (sample-accurate) —
+    // no setTimeout between chunks eliminates the micro-gap crackle.
+    function getPlaybackCtx() {
+      if (!playbackCtxRef.current) {
+        playbackCtxRef.current = new AudioContext({ sampleRate: 48000 });
+      }
+      return playbackCtxRef.current;
+    }
+
+    function ensurePlayer(from) {
+      if (audioPlayersRef.current[from]) return audioPlayersRef.current[from];
+      const ctx = getPlaybackCtx();
+      const gain = ctx.createGain();
+      gain.gain.value = computeUserGain(from);
+      gain.connect(ctx.destination);
+      audioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0 };
+      return audioPlayersRef.current[from];
+    }
+
+    function flushQueue(player) {
+      const ctx = getPlaybackCtx();
+      const now = ctx.currentTime;
+      const chunkDuration = 960 / 48000; // 20ms
+      let t = Math.max(now, player.nextStartTime || now);
+
+      while (player.queue.length > 0) {
+        const buffer = player.queue.shift();
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(player.gain);
+        source.start(t);
+        t += chunkDuration;
+      }
+
+      player.nextStartTime = t;
+    }
+
+    const MAX_QUEUE = 8; // 160ms jitter buffer
+
     function playAudioBinary(from, float32) {
       if (cancelled) return;
 
-      if (!audioPlayersRef.current[from]) {
-        try {
-          const ctx = new AudioContext({ sampleRate: 48000 });
-          const gain = ctx.createGain();
-          gain.gain.value = computeUserGain(from);
-          gain.connect(ctx.destination);
-          audioPlayersRef.current[from] = {
-            ctx,
-            gain,
-            queue: [],
-            isPlaying: false,
-            nextStartTime: 0,
-            _scheduleTimer: null,
-          };
-        } catch {
-          return;
-        }
-      }
-
-      const player = audioPlayersRef.current[from];
-
       try {
-        const sampleRate = player.ctx.sampleRate;
-        const buffer = player.ctx.createBuffer(1, float32.length, sampleRate);
+        const player = ensurePlayer(from);
+        const ctx = getPlaybackCtx();
+        const buffer = ctx.createBuffer(1, float32.length, 48000);
         buffer.getChannelData(0).set(float32);
 
-        // Cap queue at 3 chunks (~60ms). Opus PLC handles rare drops seamlessly.
-        const MAX_QUEUE = 3;
-        while (player.queue.length >= MAX_QUEUE) {
-          player.queue.shift();
-        }
+        audioLevelsRef.current[from] = computeRms(float32);
+
+        while (player.queue.length >= MAX_QUEUE) player.queue.shift();
         player.queue.push(buffer);
-
-        if (!player.isPlaying) {
-          scheduleNextChunk(player);
-        }
+        flushQueue(player);
       } catch {
-        // Silently fail decode errors
+        // Silently fail
       }
-    }
-
-    function scheduleNextChunk(player) {
-      if (player.queue.length === 0) {
-        player.isPlaying = false;
-        return;
-      }
-      player.isPlaying = true;
-
-      // Schedule at the later of: "right now" or "when the previous chunk ends".
-      // This eliminates gaps from onended callback jitter.
-      const now = player.ctx.currentTime;
-      const chunkDuration = 960 / player.ctx.sampleRate;
-      const startTime = Math.max(now, player.nextStartTime || now);
-
-      const buffer = player.queue.shift();
-      const source = player.ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(player.gain);
-      source.start(startTime);
-
-      player.nextStartTime = startTime + chunkDuration;
-
-      // Schedule the next chunk slightly before this one ends so it starts
-      // immediately after without relying on the onended callback.
-      const scheduleAhead = chunkDuration * 0.9;
-      const scheduleDelay = Math.max(0, (startTime - now + scheduleAhead) * 1000);
-      player._scheduleTimer = setTimeout(() => scheduleNextChunk(player), scheduleDelay);
     }
 
     // ---- Screen audio playback ----
-    // Separate path from mic audio so receivers get independent volume control.
+    function ensureScreenPlayer(from) {
+      if (screenAudioPlayersRef.current[from]) return screenAudioPlayersRef.current[from];
+      const ctx = getPlaybackCtx();
+      const gain = ctx.createGain();
+      gain.gain.value = screenAudioVolumeRef.current;
+      gain.connect(ctx.destination);
+      screenAudioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0 };
+      return screenAudioPlayersRef.current[from];
+    }
+
     function playScreenAudio(from, float32) {
       if (cancelled) return;
 
-      if (!screenAudioPlayersRef.current[from]) {
-        try {
-          const ctx = new AudioContext({ sampleRate: 48000 });
-          const gain = ctx.createGain();
-          gain.gain.value = screenAudioVolumeRef.current;
-          gain.connect(ctx.destination);
-          screenAudioPlayersRef.current[from] = {
-            ctx,
-            gain,
-            queue: [],
-            isPlaying: false,
-            nextStartTime: 0,
-            _scheduleTimer: null,
-          };
-        } catch {
-          return;
-        }
-      }
-
-      const player = screenAudioPlayersRef.current[from];
-      player.gain.gain.value = screenAudioVolumeRef.current;
-
       try {
-        const sampleRate = player.ctx.sampleRate;
-        const buffer = player.ctx.createBuffer(1, float32.length, sampleRate);
+        const player = ensureScreenPlayer(from);
+        player.gain.gain.value = screenAudioVolumeRef.current;
+        const ctx = getPlaybackCtx();
+        const buffer = ctx.createBuffer(1, float32.length, 48000);
         buffer.getChannelData(0).set(float32);
-        const MAX_QUEUE = 3;
-        while (player.queue.length >= MAX_QUEUE) {
-          player.queue.shift();
-        }
+
+        while (player.queue.length >= MAX_QUEUE) player.queue.shift();
         player.queue.push(buffer);
-        if (!player.isPlaying) {
-          scheduleNextChunk(player);
-        }
+        flushQueue(player);
       } catch {
         // Silently fail
       }
@@ -542,15 +533,7 @@ export default function useRoom(token) {
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);
 
-      // Close remote audio players
-      Object.values(audioPlayersRef.current).forEach((p) => {
-        if (p._scheduleTimer) clearTimeout(p._scheduleTimer);
-        try {
-          p.ctx.close();
-        } catch {
-          // ignore
-        }
-      });
+      // Clear remote audio players (gain nodes disconnect when ctx closes)
       audioPlayersRef.current = {};
 
       // Stop microphone
@@ -569,12 +552,14 @@ export default function useRoom(token) {
         audioContextRef.current = null;
       }
 
-      // Close screen audio players
-      Object.values(screenAudioPlayersRef.current).forEach((p) => {
-        if (p._scheduleTimer) clearTimeout(p._scheduleTimer);
-        try { p.ctx.close(); } catch { /* ignore */ }
-      });
+      // Clear screen audio players
       screenAudioPlayersRef.current = {};
+
+      // Close shared playback context (one for all remote + screen audio)
+      if (playbackCtxRef.current) {
+        try { playbackCtxRef.current.close(); } catch { /* ignore */ }
+        playbackCtxRef.current = null;
+      }
 
       // Stop screen share
       if (screenIntervalRef.current) {
@@ -867,5 +852,7 @@ export default function useRoom(token) {
     toggleUserMute,
     isUserMuted,
     setScreenAudioVolume,
+    audioLevels,
+    localMicLevel,
   };
 }

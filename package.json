@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "libopus-wasm": "^0.2.0"
   }
 }
