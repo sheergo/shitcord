@@ -2,53 +2,59 @@ import { Rnnoise } from '@shiguredo/rnnoise-wasm';
 
 let denoiseState = null;
 let initPromise = null;
-// Set to true to re-enable RNNoise processing.
 let _enabled = true;
 
-/**
- * Lazily initialize RNNoise. Safe to call multiple times — the WASM module
- * loads once and subsequent calls return immediately.
- */
+// Post-RNNoise adaptive gate state.
+// RNNoise reduces noise but doesn't fully silence it. This gate runs AFTER
+// RNNoise — since the neural net already pushed the noise floor down, we
+// can cleanly separate remaining low-level hum from real speech.
+let _noiseFloor = 0.0005;
+let _gated = false;
+const GATE_CLOSE = 2.5;  // close below noiseFloor × 2.5
+const GATE_OPEN = 5.0;   // open above noiseFloor × 5.0
+const MIN_THRESHOLD = 0.0003;
+const EMA_ALPHA = 0.03;
+
 export async function initRnnoise() {
   if (denoiseState) return denoiseState;
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    console.log('[RNNoise] Loading WASM module...');
     const rnnoise = await Rnnoise.load();
-    console.log('[RNNoise] Loaded. Creating denoise state...');
     denoiseState = rnnoise.createDenoiseState();
-    console.log('[RNNoise] Ready. Frame size:', rnnoise.frameSize);
     return denoiseState;
   })();
 
   return initPromise;
 }
 
-/**
- * Denoise a 960-sample Float32Array (20ms at 48kHz).
- * Currently bypassed to isolate audio crackling — set _enabled = true to re-enable.
- */
-let _callCount = 0;
 export function denoiseFrame(frame) {
-  _callCount++;
-  // Log once every 50 frames (~1 second)
-  if (_callCount % 50 === 0) {
-    console.log('[RNNoise] denoiseFrame called', _callCount, 'times, enabled:', _enabled, 'ready:', !!denoiseState);
-  }
-
-  if (!_enabled || !denoiseState) {
-    if (_callCount === 1) console.warn('[RNNoise] NOT processing — enabled:', _enabled, 'state:', !!denoiseState);
-    return frame;
-  }
+  if (!_enabled || !denoiseState) return frame;
 
   // Split 960 samples into 2 × 480 (RNNoise frame = 10ms at 48kHz).
-  const subA = frame.subarray(0, 480);
-  const subB = frame.subarray(480, 960);
+  denoiseState.processFrame(frame.subarray(0, 480));
+  denoiseState.processFrame(frame.subarray(480, 960));
 
-  // processFrame denoises in-place.
-  denoiseState.processFrame(subA);
-  denoiseState.processFrame(subB);
+  // Post-RNNoise adaptive gate.
+  // Compute RMS of denoised audio.
+  let sum = 0;
+  for (let i = 0; i < 960; i++) sum += frame[i] * frame[i];
+  const rms = Math.sqrt(sum / 960);
+
+  const closeThresh = Math.max(_noiseFloor * GATE_CLOSE, MIN_THRESHOLD);
+  const openThresh = Math.max(_noiseFloor * GATE_OPEN, MIN_THRESHOLD * 2);
+
+  if (_gated) {
+    if (rms > openThresh) _gated = false;
+  } else {
+    if (rms < closeThresh) {
+      _gated = true;
+      // Update noise floor from noise-only frames.
+      _noiseFloor = _noiseFloor * (1 - EMA_ALPHA) + rms * EMA_ALPHA;
+    }
+  }
+
+  if (_gated) frame.fill(0);
 
   return frame;
 }
