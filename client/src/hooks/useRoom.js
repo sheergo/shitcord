@@ -42,7 +42,7 @@ export default function useRoom(token) {
   const screenH264DecoderRef = useRef(null);
   const screenCodecRef = useRef(null);
   const screenVideoHandlerRef = useRef(null);
-  const screenAudioEnabledRef = useRef(true); // gated by viewingShare in Room
+  const screenAudioEnabledRef = useRef(false); // only true when user views stream
   const screenDescRef = useRef(null);        // AVC decoder config from encoder metadata
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
@@ -208,7 +208,35 @@ export default function useRoom(token) {
           }
 
           participantsRef.current = list;
-          setParticipants([...list]);
+
+          // Handle active screen share for late joiners
+          if (msg.screenShare) {
+            const ss = msg.screenShare;
+            // Mark sharing participant
+            const withShare = list.map((p) => ({
+              ...p,
+              isSharing: p.nickname === ss.nickname,
+            }));
+            participantsRef.current = withShare;
+            setScreenTrack({ dataUrl: null, from: ss.nickname, hasAudio: !!ss.hasAudio, codec: ss.codec || 'jpeg' });
+
+            // Set up H.264 decoder
+            if (ss.codec === 'h264' && isH264Supported()) {
+              if (screenH264DecoderRef.current) {
+                screenH264DecoderRef.current.close();
+              }
+              screenH264DecoderRef.current = createH264Decoder((frame) => {
+                if (screenVideoHandlerRef.current) {
+                  screenVideoHandlerRef.current.renderFrame(frame);
+                }
+                frame.close();
+              }, screenDescRef.current);
+              screenCodecRef.current = 'h264';
+            }
+            setParticipants([...withShare]);
+          } else {
+            setParticipants([...list]);
+          }
           setConnectionState('connected');
           break;
         }

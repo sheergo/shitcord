@@ -38,6 +38,7 @@ app.get('/api/health', (_req, res) => {
 
 // ---- WebSocket relay ----
 const participants = new Map(); // Map<WebSocket, { nickname, muted, latency }>
+let activeScreenShare = null;   // { nickname, hasAudio, codec } or null
 const MAX_PARTICIPANTS = 5;
 
 function getParticipantList() {
@@ -135,6 +136,7 @@ function createServer(port) {
             JSON.stringify({
               type: 'joined',
               participants: getParticipantList(),
+              screenShare: activeScreenShare, // tell late joiner about active share
             }),
           );
 
@@ -157,12 +159,14 @@ function createServer(port) {
 
         case 'screen-start': {
           if (!joined) return;
+          activeScreenShare = { nickname, hasAudio: !!msg.hasAudio, codec: 'h264' };
           broadcast({ type: 'screen-started', nickname, hasAudio: !!msg.hasAudio, codec: 'h264' }, ws);
           break;
         }
 
         case 'screen-stop': {
           if (!joined) return;
+          activeScreenShare = null;
           broadcast({ type: 'screen-stopped', nickname }, ws);
           break;
         }

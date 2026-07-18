@@ -86,6 +86,7 @@ export function createH264Encoder(track, onChunk) {
  */
 export function createH264Decoder(onFrame, description) {
   let configured = false;
+  let firstChunk = true;
 
   const decoder = new VideoDecoder({
     output: (frame) => {
@@ -104,11 +105,27 @@ export function createH264Decoder(onFrame, description) {
           ...(description ? { description } : {}),
         });
         configured = true;
+        firstChunk = true;
       }
       try {
-        decoder.decode(chunk);
+        // First chunk after configure MUST be a key frame.
+        // NAL type detection is unreliable (AVCC vs Annex B format).
+        // Force key for the first chunk to guarantee decoder init.
+        if (firstChunk && chunk.type !== 'key') {
+          const forced = new EncodedVideoChunk({
+            type: 'key',
+            data: new Uint8Array(chunk.data),
+            timestamp: chunk.timestamp,
+            duration: chunk.duration,
+          });
+          decoder.decode(forced);
+        } else {
+          decoder.decode(chunk);
+        }
+        firstChunk = false;
       } catch (e) {
         console.error('H.264 decode error:', e);
+        firstChunk = true; // reset — next frame after error must also be key
       }
     },
     close() {
