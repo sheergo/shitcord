@@ -4,34 +4,19 @@ stages:
 
 build:
   stage: build
-  image: node:20-alpine
+  image: docker:latest
+  before_script:
+    - apk add --no-cache nodejs npm
   script:
     - cd client
     - npm install
     - VITE_APP_VERSION="${CI_COMMIT_SHORT_SHA:-dev}" npm run build
     - cd ..
+    - docker build -t voxroom:latest .
+    - docker save voxroom:latest | gzip > voxroom.tar.gz
   artifacts:
     paths:
-      - client/dist/
-      - server/
-      - nginx/
-      - supervisord.conf
-      - Dockerfile
-      - docker-compose.yml
-    expire_in: 1h
-  only:
-    - main
-
-kaniko:
-  stage: build
-  image: gcr.io/kaniko-project/executor:debug
-  script:
-    - mkdir -p /kaniko/.docker
-    - echo "{}" > /kaniko/.docker/config.json
-    - /kaniko/executor --context $CI_PROJECT_DIR --dockerfile $CI_PROJECT_DIR/Dockerfile --destination voxroom:latest --no-push --tar-path voxroom.tar
-  artifacts:
-    paths:
-      - voxroom.tar
+      - voxroom.tar.gz
     expire_in: 1h
   only:
     - main
@@ -48,7 +33,6 @@ deploy:
   script:
     - |
       echo "==> Sending image to VPS"
-      gzip voxroom.tar
       scp -P 2459 -o StrictHostKeyChecking=accept-new voxroom.tar.gz ${VPS_USER}@${VPS_HOST}:~/shitcord/
       scp -P 2459 -o StrictHostKeyChecking=accept-new docker-compose.vps.yml ${VPS_USER}@${VPS_HOST}:~/shitcord/
 
