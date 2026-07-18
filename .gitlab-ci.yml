@@ -1,23 +1,33 @@
 stages:
-  - build
+  - build-client
+  - build-docker
   - deploy
 
-build:
-  stage: build
-  image: docker:latest
-  services:
-    - docker:dind
-  before_script:
-    - apk add --no-cache nodejs npm
+build-client:
+  stage: build-client
+  image: node:20-alpine
   script:
-    # 1. Build the React frontend
     - cd client
     - npm install
     - VITE_APP_VERSION="${CI_COMMIT_SHORT_SHA:-dev}" npm run build
     - cd ..
-    # 2. Build Docker image (copies pre-built client/dist/)
+  artifacts:
+    paths:
+      - client/dist/
+    expire_in: 1h
+  only:
+    - main
+
+build-docker:
+  stage: build-docker
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
     - docker build -t voxroom:latest .
-    # 3. Export image for VPS
     - docker save voxroom:latest | gzip > voxroom.tar.gz
   artifacts:
     paths:
