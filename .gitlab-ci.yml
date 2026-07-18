@@ -4,15 +4,14 @@ stages:
 
 build:
   stage: build
-  image: docker:latest
-  services:
-    - docker:dind
+  image: node:20-alpine
   script:
-    - docker build -t voxroom:$CI_COMMIT_SHORT_SHA -t voxroom:latest .
-    - docker save voxroom:$CI_COMMIT_SHORT_SHA voxroom:latest | gzip > voxroom.tar.gz
+    - cd client
+    - npm install
+    - VITE_APP_VERSION="${CI_COMMIT_SHORT_SHORT_SHA:-dev}" npm run build
   artifacts:
     paths:
-      - voxroom.tar.gz
+      - client/dist/
     expire_in: 1h
   only:
     - main
@@ -21,29 +20,42 @@ deploy:
   stage: deploy
   image: alpine:latest
   before_script:
-    - apk add --no-cache openssh-client
+    - apk add --no-cache openssh-client rsync
     - mkdir -p ~/.ssh
     - echo "$VPS_SSH_KEY" > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
     - ssh-keyscan -p 2459 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
   script:
     - |
-      echo "==> Sending image to VPS"
-      scp -P 2459 -o StrictHostKeyChecking=accept-new voxroom.tar.gz ${VPS_USER}@${VPS_HOST}:~/shitcord/
+      echo "==> Syncing to VPS"
+      rsync -avz --delete \
+        -e 'ssh -p 2459 -o StrictHostKeyChecking=accept-new' \
+        --exclude='node_modules' \
+        --exclude='client/node_modules' \
+        --exclude='server/node_modules' \
+        --exclude='.env' \
+        --exclude='.git' \
+        --exclude='.claude' \
+        --exclude='ssl' \
+        --exclude='.superpowers' \
+        --exclude='client/src' \
+        --exclude='client/public' \
+        --exclude='client/package.json' \
+        --exclude='client/package-lock.json' \
+        --exclude='client/vite.config.js' \
+        --exclude='client/postcss.config.js' \
+        --exclude='client/tailwind.config.js' \
+        --exclude='client/index.html' \
+        $CI_PROJECT_DIR/ \
+        ${VPS_USER}@${VPS_HOST}:~/shitcord/
 
-      echo "==> Sending compose file to VPS"
-      scp -P 2459 -o StrictHostKeyChecking=accept-new docker-compose.vps.yml ${VPS_USER}@${VPS_HOST}:~/shitcord/
-
-      echo "==> Loading image and restarting on VPS"
+      echo "==> Rebuilding and restarting on VPS"
       ssh -p 2459 -o StrictHostKeyChecking=accept-new ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
         set -e
         cd ~/shitcord
-        gunzip -f voxroom.tar.gz
-        docker load < voxroom.tar
-        rm voxroom.tar
-        docker-compose -f docker-compose.vps.yml down
-        docker-compose -f docker-compose.vps.yml up -d
-        docker-compose -f docker-compose.vps.yml ps
+        docker-compose down
+        docker-compose up --build -d
+        docker-compose ps
       DEPLOY
 
       echo "==> Deployed"

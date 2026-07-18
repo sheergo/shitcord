@@ -1,13 +1,3 @@
-# Stage 1: Build React client
-FROM node:20-alpine AS client-builder
-WORKDIR /app/client
-COPY client/package.json client/package-lock.json ./
-RUN npm install
-COPY client/ ./
-ARG VITE_APP_VERSION=dev
-RUN VITE_APP_VERSION="$VITE_APP_VERSION" npm run build
-
-# Stage 2: Final image
 FROM alpine:3.20
 
 RUN apk add --no-cache \
@@ -22,8 +12,8 @@ COPY server/ /app/server/
 WORKDIR /app/server
 RUN npm install --production
 
-# Built client from stage 1
-COPY --from=client-builder /app/client/dist/ /usr/share/nginx/html/
+# Pre-built client (CI builds this, not Docker)
+COPY client/dist/ /usr/share/nginx/html/
 
 # Configs
 COPY nginx/nginx.conf /etc/nginx/http.d/default.conf
