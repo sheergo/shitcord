@@ -520,7 +520,26 @@ export default function useRoom(token) {
       const ctx = getPlaybackCtx();
       const now = ctx.currentTime;
       const chunkDuration = 960 / 48000; // 20ms
+      // Max lead: how far ahead of the playback clock nextStartTime can get.
+      // Half the jitter-buffer window — enough to absorb jitter without
+      // letting delay grow unboundedly (the root cause of increasing delay).
+      const maxLead = (MAX_QUEUE * chunkDuration) / 2; // 80ms
+
       let t = Math.max(now, player.nextStartTime || now);
+
+      // Clamp lead: if nextStartTime has drifted too far ahead of the
+      // playback clock (capture clock runs slightly faster than playback,
+      // or main-thread stalls caused message bursts), pull it back.
+      // Dropping the time gap trades a tiny audio discontinuity for
+      // bounded, stable latency.
+      if (t > now + maxLead) {
+        // Drop enough queued audio to stay within the buffer window
+        const excessFrames = Math.ceil((t - now - maxLead) / chunkDuration);
+        for (let i = 0; i < excessFrames && player.queue.length > 0; i++) {
+          player.queue.shift();
+        }
+        t = now + maxLead * 0.5; // reset to half the max lead (40ms)
+      }
 
       while (player.queue.length > 0) {
         const buffer = player.queue.shift();
