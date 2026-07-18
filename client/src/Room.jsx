@@ -1,4 +1,4 @@
-import { useCallback, useState, useRef, useEffect } from 'react';
+import { useCallback, useState, useRef, useMemo } from 'react';
 import useRoom from './hooks/useRoom';
 import UserGrid from './components/UserGrid';
 import ScreenView from './components/ScreenView';
@@ -21,9 +21,7 @@ export default function Room({ token, onLeave }) {
     setRemoteVolume,
     isDeafened,
     toggleDeafen,
-    setUserVolume,
     toggleUserMute,
-    isUserMuted,
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
@@ -33,32 +31,39 @@ export default function Room({ token, onLeave }) {
     setScreenVideoHandler,
   } = useRoom(token);
 
-  // StreamPane imperative ref — used by useRoom to render decoded H.264 frames
   const streamPaneRef = useRef(null);
-  const [renderTarget, setRenderTarget] = useState(null);
 
-  // Register render target with useRoom when StreamPane mounts
-  const handleStreamPaneReady = useCallback((canvas) => {
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const handler = {
-      renderFrame(frame) {
-        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-          canvas.width = frame.displayWidth;
-          canvas.height = frame.displayHeight;
-        }
-        ctx.drawImage(frame, 0, 0);
-      },
-      clear() {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-      },
-    };
-    setScreenVideoHandler(handler);
+  // Merge audioLevels into participants for UserBadge display
+  const participantsWithLevels = useMemo(() =>
+    participants.map((p) => ({
+      ...p,
+      audioLevel: audioLevels[p.nickname] ?? 0,
+    })),
+  [participants, audioLevels]);
+
+  // Register StreamPane canvas with useRoom for H.264 frame rendering.
+  // Called when StreamPane mounts (ref callback).
+  const handleStreamPaneRef = useCallback((node) => {
+    if (node && node.canvas) {
+      const canvas = node.canvas;
+      const ctx = canvas.getContext('2d');
+      const handler = {
+        renderFrame(frame) {
+          if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+            canvas.width = frame.displayWidth;
+            canvas.height = frame.displayHeight;
+          }
+          ctx.drawImage(frame, 0, 0);
+        },
+        clear() {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        },
+      };
+      setScreenVideoHandler(handler);
+    }
   }, [setScreenVideoHandler]);
 
-  const hasScreenShare = screenTrack && (screenTrack.dataUrl || screenCodec === 'h264');
-
-  // ---- Controls callbacks ----
+  const hasScreenShare = !!(screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
 
   const handleShareScreen = useCallback(() => {
     if (isSharingScreen) {
@@ -86,8 +91,6 @@ export default function Room({ token, onLeave }) {
   }, [setRemoteVolume]);
 
   const [showStats, setShowStats] = useState(false);
-
-  // ---- Connection states ----
 
   if (connectionState === 'connecting') {
     return (
@@ -131,22 +134,17 @@ export default function Room({ token, onLeave }) {
       {/* Main area */}
       {hasScreenShare ? (
         <ScreenView
-          participants={participants}
+          participants={participantsWithLevels}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
           screenAudioVolume={100}
           onScreenAudioVolumeChange={(v) => setScreenAudioVolume(v / 100)}
         >
-          <StreamPane ref={(node) => {
-            if (node) {
-              const canvas = node.querySelector('canvas');
-              if (canvas) handleStreamPaneReady(canvas);
-            }
-          }} />
+          <StreamPane ref={handleStreamPaneRef} />
         </ScreenView>
       ) : (
         <UserGrid
-          participants={participants}
+          participants={participantsWithLevels}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
         />

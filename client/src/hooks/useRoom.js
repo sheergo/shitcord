@@ -284,8 +284,11 @@ export default function useRoom(token) {
         case 'screen-started': {
           setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio, codec: msg.codec || 'jpeg' });
 
-          // Set up H.264 decoder if sharer is using it
-          if (msg.codec === 'h264' && isH264Supported() && screenVideoHandlerRef.current) {
+          // Set up H.264 decoder if sharer is using it.
+          // Don't require screenVideoHandlerRef to be set yet — StreamPane
+          // mounts AFTER this state update triggers a re-render. Frames
+          // arriving before the handler is ready are buffered by the decoder.
+          if (msg.codec === 'h264' && isH264Supported()) {
             if (screenH264DecoderRef.current) {
               screenH264DecoderRef.current.close();
             }

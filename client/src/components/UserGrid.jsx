@@ -9,9 +9,15 @@ export default function UserGrid({ participants, onToggleMute, onToggleDeafen })
     );
   }
 
+  const count = participants.length;
+  // Layout: center the grid, let circles fill naturally
+  const gridClass = count <= 2
+    ? 'flex items-center justify-center gap-6'
+    : 'flex flex-wrap items-center justify-center gap-4';
+
   return (
-    <div className="flex-1 flex items-center justify-center p-8">
-      <div className="flex flex-wrap justify-center items-center gap-6 max-w-lg">
+    <div className="flex-1 flex items-center justify-center p-4 overflow-hidden">
+      <div className={gridClass}>
         {participants.map((p) => (
           <UserBadge
             key={p.nickname}

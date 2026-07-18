@@ -1,6 +1,6 @@
-import { useRef, useCallback, useEffect } from 'react';
+import { useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react';
 
-export default function StreamPane({ onFullscreenToggle }) {
+const StreamPane = forwardRef(function StreamPane({ onFullscreenToggle }, ref) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
 
@@ -8,13 +8,10 @@ export default function StreamPane({ onFullscreenToggle }) {
   const renderFrame = useCallback((frame) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-
-    // Auto-resize canvas to match first frame dimensions
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
       canvas.width = frame.displayWidth;
       canvas.height = frame.displayHeight;
     }
-
     const ctx = canvas.getContext('2d');
     ctx.drawImage(frame, 0, 0);
   }, []);
@@ -26,7 +23,16 @@ export default function StreamPane({ onFullscreenToggle }) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }, []);
 
-  // Listen for Escape to handle fullscreen exit
+  // Expose imperative handles to parent via ref
+  useImperativeHandle(ref, () => ({
+    get canvas() { return canvasRef.current; },
+    renderFrame,
+    clear,
+    requestFullscreen() {
+      if (containerRef.current) containerRef.current.requestFullscreen();
+    },
+  }), [renderFrame, clear]);
+
   useEffect(() => {
     function onFullscreenChange() {
       if (!document.fullscreenElement && onFullscreenToggle) {
@@ -43,8 +49,6 @@ export default function StreamPane({ onFullscreenToggle }) {
         ref={canvasRef}
         className="absolute inset-0 w-full h-full object-contain"
       />
-
-      {/* Fullscreen button — top-right corner */}
       <button
         onClick={() => {
           if (!containerRef.current) return;
@@ -63,10 +67,6 @@ export default function StreamPane({ onFullscreenToggle }) {
       </button>
     </div>
   );
-}
+});
 
-// Expose imperative handles via a hook pattern
-export function useStreamPane() {
-  const paneRef = useRef(null);
-  return { paneRef };
-}
+export default StreamPane;
