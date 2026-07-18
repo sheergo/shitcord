@@ -42,6 +42,7 @@ export default function useRoom(token) {
   const screenH264DecoderRef = useRef(null);
   const screenCodecRef = useRef(null);
   const screenVideoHandlerRef = useRef(null);
+  const screenAudioEnabledRef = useRef(true); // gated by viewingShare in Room
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
@@ -117,7 +118,7 @@ export default function useRoom(token) {
           if (screenH264DecoderRef.current) {
             try {
               const chunk = new EncodedVideoChunk({
-                type: (opusPacket[0] & 0x1f) === 7 ? 'key' : 'delta',
+                type: (opusPacket[0] & 0x1f) === 5 ? 'key' : 'delta', // NAL type 5 = IDR keyframe
                 data: opusPacket,
                 timestamp: 0,
                 duration: 33333,
@@ -642,6 +643,7 @@ export default function useRoom(token) {
 
     function playScreenAudio(from, float32) {
       if (cancelled) return;
+      if (!screenAudioEnabledRef.current) return; // don't play until user views stream
 
       try {
         const player = ensureScreenPlayer(from);
@@ -1011,6 +1013,9 @@ export default function useRoom(token) {
     screenCodec: screenCodecRef.current,
     setScreenVideoHandler: useCallback((handler) => {
       screenVideoHandlerRef.current = handler;
+    }, []),
+    setScreenAudioEnabled: useCallback((enabled) => {
+      screenAudioEnabledRef.current = enabled;
     }, []),
   };
 }

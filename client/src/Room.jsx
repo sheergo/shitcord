@@ -41,9 +41,22 @@ export default function Room({ token, onLeave }) {
     screenStats,
     screenCodec,
     setScreenVideoHandler,
+    setScreenAudioEnabled,
   } = useRoom(token);
 
   const [viewingShare, setViewingShare] = useState(null);
+  const [screenVol, setScreenVol] = useState(100);
+
+  // Gate screen audio: only play when viewing the stream
+  const handleViewShare = useCallback((nickname) => {
+    setViewingShare(nickname);
+    setScreenAudioEnabled(true);
+  }, [setScreenAudioEnabled]);
+
+  const handleCloseStream = useCallback(() => {
+    setViewingShare(null);
+    setScreenAudioEnabled(false);
+  }, [setScreenAudioEnabled]);
 
   // Merge audioLevels, isMuted, isDeafened, and color into participant objects.
   // Server sends `muted`; UserBadge expects `isMuted`. Local mute state is
@@ -88,19 +101,17 @@ export default function Room({ token, onLeave }) {
   if (currentFrom && currentFrom !== prevFrom.current) {
     prevFrom.current = currentFrom;
     if (!viewingShare) {
-      setTimeout(() => setViewingShare(currentFrom), 0);
+      setTimeout(() => handleViewShare(currentFrom), 0);
     }
   }
   if (!currentFrom && prevFrom.current) {
     prevFrom.current = null;
-    if (viewingShare) setViewingShare(null);
+    if (viewingShare) handleCloseStream();
   }
 
   const handleClickShare = useCallback((participant) => {
-    if (participant.isSharing) setViewingShare(participant.nickname);
-  }, []);
-
-  const handleCloseStream = useCallback(() => setViewingShare(null), []);
+    if (participant.isSharing) handleViewShare(participant.nickname);
+  }, [handleViewShare]);
 
   const handleShareScreen = useCallback(() => {
     isSharingScreen ? stopScreenShare() : startScreenShare();
@@ -164,8 +175,8 @@ export default function Room({ token, onLeave }) {
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
           onToggleShare={handleClickShare}
-          screenAudioVolume={100}
-          onScreenAudioVolumeChange={(v) => setScreenAudioVolume(v / 100)}
+          screenAudioVolume={screenVol}
+          onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
         >
           <StreamPane ref={handleStreamPaneRef} />
         </ScreenView>
