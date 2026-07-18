@@ -52,6 +52,10 @@ export function createH264Encoder(track, onChunk) {
 
         const isKey = frameCount % KEYFRAME_INTERVAL === 0;
         encoder.encode(value, { keyFrame: isKey });
+        // Backpressure: if encoder queue is backing up, yield to let it drain
+        if (encoder.encodeQueueSize > 10) {
+          await new Promise(r => setTimeout(r, 5));
+        }
         value.close();
         frameCount++;
       }
@@ -63,9 +67,10 @@ export function createH264Encoder(track, onChunk) {
   pump();
 
   return {
-    stop() {
+    async stop() {
       stopped = true;
       try { reader.cancel(); } catch { /* ignore */ }
+      try { await encoder.flush(); } catch { /* ignore */ }
       try { encoder.close(); } catch { /* ignore */ }
     },
   };
