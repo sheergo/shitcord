@@ -119,6 +119,16 @@ export default function useRoom(token) {
           screenDescRef.current = opusPacket.buffer.slice(
             opusPacket.byteOffset, opusPacket.byteOffset + opusPacket.byteLength
           );
+          // If decoder already exists (screen-started arrived first), recreate with description
+          if (screenH264DecoderRef.current && screenCodecRef.current === 'h264') {
+            screenH264DecoderRef.current.close();
+            screenH264DecoderRef.current = createH264Decoder((frame) => {
+              if (screenVideoHandlerRef.current) {
+                screenVideoHandlerRef.current.renderFrame(frame);
+              }
+              frame.close();
+            }, screenDescRef.current);
+          }
           return;
         }
 
@@ -220,18 +230,20 @@ export default function useRoom(token) {
             participantsRef.current = withShare;
             setScreenTrack({ dataUrl: null, from: ss.nickname, hasAudio: !!ss.hasAudio, codec: ss.codec || 'jpeg' });
 
-            // Set up H.264 decoder
+            // Set up H.264 decoder — deferred until config arrives if needed
             if (ss.codec === 'h264' && isH264Supported()) {
-              if (screenH264DecoderRef.current) {
-                screenH264DecoderRef.current.close();
-              }
-              screenH264DecoderRef.current = createH264Decoder((frame) => {
-                if (screenVideoHandlerRef.current) {
-                  screenVideoHandlerRef.current.renderFrame(frame);
-                }
-                frame.close();
-              }, screenDescRef.current);
               screenCodecRef.current = 'h264';
+              if (screenDescRef.current) {
+                if (screenH264DecoderRef.current) {
+                  screenH264DecoderRef.current.close();
+                }
+                screenH264DecoderRef.current = createH264Decoder((frame) => {
+                  if (screenVideoHandlerRef.current) {
+                    screenVideoHandlerRef.current.renderFrame(frame);
+                  }
+                  frame.close();
+                }, screenDescRef.current);
+              }
             }
             setParticipants([...withShare]);
           } else {
@@ -327,18 +339,24 @@ export default function useRoom(token) {
         case 'screen-started': {
           setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio, codec: msg.codec || 'jpeg' });
 
-          // Set up H.264 decoder if sharer is using it
+          // Set up H.264 decoder if sharer is using it.
+          // Description may arrive later via streamType=3 — decoder will be
+          // recreated with it when the config packet comes in.
           if (msg.codec === 'h264' && isH264Supported()) {
-            if (screenH264DecoderRef.current) {
-              screenH264DecoderRef.current.close();
-            }
-            screenH264DecoderRef.current = createH264Decoder((frame) => {
-              if (screenVideoHandlerRef.current) {
-                screenVideoHandlerRef.current.renderFrame(frame);
-              }
-              frame.close();
-            }, screenDescRef.current);
             screenCodecRef.current = 'h264';
+            if (screenDescRef.current) {
+              // Config already arrived — create decoder now
+              if (screenH264DecoderRef.current) {
+                screenH264DecoderRef.current.close();
+              }
+              screenH264DecoderRef.current = createH264Decoder((frame) => {
+                if (screenVideoHandlerRef.current) {
+                  screenVideoHandlerRef.current.renderFrame(frame);
+                }
+                frame.close();
+              }, screenDescRef.current);
+            }
+            // else: decoder will be created when streamType=3 config arrives
           } else {
             screenCodecRef.current = 'jpeg';
           }
