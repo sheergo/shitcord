@@ -5,7 +5,7 @@ services:
       args:
         VITE_APP_VERSION: "${VITE_APP_VERSION:-dev}"
     ports:
-      - "8080:8080"
+      - "9600:9600"
     volumes:
       - ./ssl:/etc/nginx/ssl:ro
     env_file:
