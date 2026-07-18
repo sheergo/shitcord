@@ -157,7 +157,7 @@ function createServer(port) {
 
         case 'screen-start': {
           if (!joined) return;
-          broadcast({ type: 'screen-started', nickname }, ws);
+          broadcast({ type: 'screen-started', nickname, hasAudio: !!msg.hasAudio, codec: 'h264' }, ws);
           break;
         }
 
