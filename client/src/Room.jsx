@@ -38,21 +38,27 @@ export default function Room({ token, onLeave }) {
     })),
   [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
 
-  // Register canvas for H.264 frames (future use)
+  // Register canvas for H.264 frames
   const handleStreamPaneRef = useCallback((node) => {
+    console.log('[Room] StreamPane ref callback, node:', !!node, 'canvas:', !!node?.canvas);
     if (node?.canvas) {
       const canvas = node.canvas;
+      console.log('[Room] canvas element:', canvas, 'size:', canvas.width, 'x', canvas.height);
       const ctx = canvas.getContext('2d');
+      console.log('[Room] got 2d context:', !!ctx);
       setScreenVideoHandler({
         renderFrame(frame) {
+          console.log('[Room handler] renderFrame called, frame:', frame.displayWidth, 'x', frame.displayHeight, 'canvas:', canvas.width, 'x', canvas.height);
           if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
             canvas.width = frame.displayWidth;
             canvas.height = frame.displayHeight;
           }
           ctx.drawImage(frame, 0, 0);
+          console.log('[Room handler] drawImage done');
         },
         clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); },
       });
+      console.log('[Room] screenVideoHandler registered');
     }
   }, [setScreenVideoHandler]);
 

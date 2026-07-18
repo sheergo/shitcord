@@ -6,13 +6,16 @@ const StreamPane = forwardRef(function StreamPane({ dataUrl }, ref) {
 
   const renderFrame = (frame) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) { console.log('[StreamPane] renderFrame: no canvas'); return; }
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      console.log('[StreamPane] resize canvas', canvas.width, 'x', canvas.height, '->', frame.displayWidth, 'x', frame.displayHeight);
       canvas.width = frame.displayWidth;
       canvas.height = frame.displayHeight;
     }
     const ctx = canvas.getContext('2d');
+    if (!ctx) { console.log('[StreamPane] no 2d context'); return; }
     ctx.drawImage(frame, 0, 0);
+    console.log('[StreamPane] drew frame', frame.displayWidth, 'x', frame.displayHeight);
   };
 
   const clear = () => {

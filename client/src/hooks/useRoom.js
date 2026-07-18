@@ -116,41 +116,55 @@ export default function useRoom(token) {
 
         // Screen video config (AVC decoder description) — streamType 3
         if (streamType === 3) {
-          screenDescRef.current = opusPacket.buffer.slice(
+          const buf = opusPacket.buffer.slice(
             opusPacket.byteOffset, opusPacket.byteOffset + opusPacket.byteLength
           );
-          // If decoder already exists (screen-started arrived first), recreate with description
-          if (screenH264DecoderRef.current && screenCodecRef.current === 'h264') {
+          screenDescRef.current = buf;
+          console.log('[H264 recv] got config description,', buf.byteLength, 'bytes. Recreating decoder...');
+
+          if (screenH264DecoderRef.current) {
             screenH264DecoderRef.current.close();
-            screenH264DecoderRef.current = createH264Decoder((frame) => {
-              if (screenVideoHandlerRef.current) {
-                screenVideoHandlerRef.current.renderFrame(frame);
-              }
-              frame.close();
-            }, screenDescRef.current);
           }
+          screenH264DecoderRef.current = createH264Decoder((frame) => {
+            console.log('[H264 recv] DECODED frame', frame.displayWidth, 'x', frame.displayHeight);
+            if (screenVideoHandlerRef.current) {
+              console.log('[H264 recv] rendering frame via handler');
+              screenVideoHandlerRef.current.renderFrame(frame);
+            } else {
+              console.log('[H264 recv] NO HANDLER — dropping frame');
+            }
+            frame.close();
+          }, buf);
+          console.log('[H264 recv] decoder created with description');
           return;
         }
 
         // Screen video (H.264 NAL unit) — streamType 2
         if (streamType === 2) {
-          // Track screen stats
           statsRef.current.screenPkts++;
           statsRef.current.screenBytes += event.data.byteLength;
           statsRef.current.screenBytesWindow += event.data.byteLength;
 
           if (screenH264DecoderRef.current) {
             try {
+              // Check for IDR NAL (type 5) — skip AVCC 4-byte length prefix
+              const nalOffset = opusPacket.length > 4 ? 4 : 0;
+              const nalType = opusPacket[nalOffset] & 0x1f;
+              const type = nalType === 5 ? 'key' : 'delta';
+              console.log('[H264 recv] chunk nalType=', nalType, 'type=', type, 'bytes=', opusPacket.length, 'firstBytes=', Array.from(opusPacket.slice(0, Math.min(8, opusPacket.length))));
+
               const chunk = new EncodedVideoChunk({
-                type: (opusPacket[0] & 0x1f) === 5 ? 'key' : 'delta', // NAL type 5 = IDR keyframe
+                type,
                 data: opusPacket,
                 timestamp: 0,
                 duration: 33333,
               });
               screenH264DecoderRef.current.decode(chunk);
-            } catch {
-              // Decode failed — skip
+            } catch (e) {
+              console.error('[H264 recv] decode error:', e);
             }
+          } else {
+            console.log('[H264 recv] video chunk but NO DECODER');
           }
           return;
         }
@@ -944,41 +958,42 @@ export default function useRoom(token) {
         };
       }
 
-      // ---- Screen video via JPEG canvas capture (proven path) ----
-      screenCodecRef.current = 'jpeg';
+      // ---- Screen video via H.264 WebCodecs ----
+      screenCodecRef.current = 'h264';
+      const videoTrack = stream.getVideoTracks()[0];
+      let screenFrameTs = 0;
 
-      const video = document.createElement('video');
-      video.srcObject = stream;
-      await video.play();
-      screenVideoRef.current = video;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 720;
-      screenCanvasRef.current = canvas;
-      const ctx = canvas.getContext('2d');
-
-      const FRAME_MS = 33; // 30 FPS
-      function captureFrame() {
-        if (!screenStreamRef.current) return;
-        if (!screenVideoRef.current || !screenCanvasRef.current) return;
-        const start = performance.now();
-        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
-        const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
+      screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk, desc) => {
+        // Send AVC decoder config description once (streamType 3)
+        if (desc) {
+          const descArr = new Uint8Array(desc);
+          const dout = new Uint8Array(1 + descArr.length);
+          dout[0] = 3;
+          dout.set(descArr, 1);
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(dout.buffer);
+          }
+          console.log('[H264 sender] sent config description,', descArr.length, 'bytes');
         }
-        // Track screen stats
+
         statsRef.current.screenPkts++;
         statsRef.current.screenPktsWindow++;
-        statsRef.current.screenBytes += base64.length;
-        statsRef.current.screenBytesWindow += base64.length;
-        const elapsed = performance.now() - start;
-        screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
-      }
-      screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
+        statsRef.current.screenBytes += chunk.byteLength;
+        statsRef.current.screenBytesWindow += chunk.byteLength;
 
-      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          const src = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(src);
+          const out = new Uint8Array(1 + src.length);
+          out[0] = 2;
+          out.set(src, 1);
+          wsRef.current.send(out.buffer);
+        }
+        console.log('[H264 sender] sent chunk type=', chunk.type, 'bytes=', chunk.byteLength, 'ts=', screenFrameTs);
+        screenFrameTs += 33333;
+      });
+
+      videoTrack.addEventListener('ended', () => {
         stopScreenShare();
       });
     } catch (err) {
