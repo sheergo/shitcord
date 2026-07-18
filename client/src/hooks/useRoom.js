@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus } from '../opus';
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
+import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
@@ -37,6 +38,10 @@ export default function useRoom(token) {
   const screenAudioCtxRef = useRef(null);
   const screenAudioWorkletRef = useRef(null);
   const screenAudioPlayersRef = useRef({});
+  const screenH264EncoderRef = useRef(null);
+  const screenH264DecoderRef = useRef(null);
+  const screenCodecRef = useRef(null);
+  const screenVideoHandlerRef = useRef(null);
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
@@ -97,20 +102,39 @@ export default function useRoom(token) {
     ws.onmessage = (event) => {
       if (cancelled) return;
 
-      // Binary = [2-byte nickLen LE][nickname UTF-8][streamType 1B][Opus packet]
-      // streamType: 0 = mic, 1 = screen audio
+      // Binary = [2-byte nickLen LE][nickname UTF-8][streamType 1B][payload]
+      // streamType: 0 = mic audio, 1 = screen audio, 2 = screen video (H.264)
       if (event.data instanceof ArrayBuffer) {
-        // Track voice stats
-        statsRef.current.voicePkts++;
-        statsRef.current.voiceBytes += event.data.byteLength;
-        statsRef.current.voiceBytesWindow += event.data.byteLength;
-
         const data = new Uint8Array(event.data);
         const nickLen = data[0] | (data[1] << 8);
         const nickBytes = data.slice(2, 2 + nickLen);
         const from = new TextDecoder().decode(nickBytes);
         const streamType = data[2 + nickLen];
         const opusPacket = data.slice(2 + nickLen + 1);
+
+        // Screen video (H.264 NAL unit) — no Opus decode
+        if (streamType === 2) {
+          if (screenH264DecoderRef.current) {
+            try {
+              const chunk = new EncodedVideoChunk({
+                type: (opusPacket[0] & 0x1f) === 7 ? 'key' : 'delta',
+                data: opusPacket,
+                timestamp: 0,
+                duration: 33333,
+              });
+              screenH264DecoderRef.current.decode(chunk);
+            } catch {
+              // Decode failed — skip
+            }
+          }
+          return;
+        }
+
+        // Audio (streamType 0 or 1): track voice stats
+        statsRef.current.voicePkts++;
+        statsRef.current.voiceBytes += event.data.byteLength;
+        statsRef.current.voiceBytesWindow += event.data.byteLength;
+
         try {
           const pcm = decodeOpus(opusPacket);
           if (streamType === 1) {
@@ -258,7 +282,24 @@ export default function useRoom(token) {
         }
 
         case 'screen-started': {
-          setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio });
+          setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio, codec: msg.codec || 'jpeg' });
+
+          // Set up H.264 decoder if sharer is using it
+          if (msg.codec === 'h264' && isH264Supported() && screenVideoHandlerRef.current) {
+            if (screenH264DecoderRef.current) {
+              screenH264DecoderRef.current.close();
+            }
+            screenH264DecoderRef.current = createH264Decoder((frame) => {
+              if (screenVideoHandlerRef.current) {
+                screenVideoHandlerRef.current.renderFrame(frame);
+              }
+              frame.close();
+            });
+            screenCodecRef.current = 'h264';
+          } else {
+            screenCodecRef.current = 'jpeg';
+          }
+
           // Mark the sharing user in the participant list
           const updated = participantsRef.current.map((p) => ({
             ...p,
@@ -271,6 +312,17 @@ export default function useRoom(token) {
 
         case 'screen-stopped': {
           setScreenTrack(null);
+
+          // Close H.264 decoder
+          if (screenH264DecoderRef.current) {
+            screenH264DecoderRef.current.close();
+            screenH264DecoderRef.current = null;
+          }
+          if (screenVideoHandlerRef.current) {
+            screenVideoHandlerRef.current.clear();
+          }
+          screenCodecRef.current = null;
+
           // Clear sharing flag from all participants
           const cleared = participantsRef.current.map((p) => ({
             ...p,
@@ -647,22 +699,18 @@ export default function useRoom(token) {
         playbackCtxRef.current = null;
       }
 
-      // Cancel pending screen rAF
-      if (screenRafRef.current) {
-        cancelAnimationFrame(screenRafRef.current);
-        screenRafRef.current = null;
+      // Stop H.264 encoder
+      if (screenH264EncoderRef.current) {
+        try { screenH264EncoderRef.current.stop(); } catch { /* ignore */ }
+        screenH264EncoderRef.current = null;
       }
+      // Close H.264 decoder
+      if (screenH264DecoderRef.current) {
+        try { screenH264DecoderRef.current.close(); } catch { /* ignore */ }
+        screenH264DecoderRef.current = null;
+      }
+      screenCodecRef.current = null;
 
-      // Stop screen share
-      if (screenIntervalRef.current) {
-        clearTimeout(screenIntervalRef.current);
-        screenIntervalRef.current = null;
-      }
-      if (screenVideoRef.current) {
-        screenVideoRef.current.pause();
-        screenVideoRef.current.srcObject = null;
-        screenVideoRef.current = null;
-      }
       if (screenStreamRef.current) {
         screenStreamRef.current.getTracks().forEach((t) => t.stop());
         screenStreamRef.current = null;
@@ -793,19 +841,6 @@ export default function useRoom(token) {
       });
       screenStreamRef.current = stream;
 
-      // Create video element to display captured frames
-      const video = document.createElement('video');
-      video.srcObject = stream;
-      await video.play();
-      screenVideoRef.current = video;
-
-      // Create canvas for capturing frames (720p)
-      const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 720;
-      screenCanvasRef.current = canvas;
-      const ctx = canvas.getContext('2d');
-
       setIsSharingScreen(true);
 
       // Send screen-started to relay (include hasAudio hint for receivers)
@@ -847,28 +882,73 @@ export default function useRoom(token) {
         };
       }
 
-      // Capture loop: toDataURL is synchronous — no overlapping canvas reads,
-      // no async queue buildup. Self-scheduling via setTimeout prevents drift.
-      const FRAME_MS = 33; // 30 FPS
-      function captureFrame() {
-        if (!screenStreamRef.current) return;
-        if (!screenVideoRef.current || !screenCanvasRef.current) return;
-        const start = performance.now();
-        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
-        const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
-        }
-        // Schedule next frame — subtract encode time to maintain 30 FPS
-        const elapsed = performance.now() - start;
-        screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
-      }
-      screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
+      // ---- Screen video via H.264 WebCodecs ----
+      if (isH264Supported()) {
+        screenCodecRef.current = 'h264';
+        const videoTrack = stream.getVideoTracks()[0];
 
-      // Stop sharing when user clicks browser's "Stop sharing" button
-      stream.getVideoTracks()[0].addEventListener('ended', () => {
-        stopScreenShare();
-      });
+        screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk) => {
+          // Track screen stats
+          statsRef.current.screenPkts++;
+          statsRef.current.screenPktsWindow++;
+          statsRef.current.screenBytes += chunk.byteLength;
+          statsRef.current.screenBytesWindow += chunk.byteLength;
+
+          // Send encoded chunk as binary via WebSocket
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            const src = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(src);
+            const out = new Uint8Array(1 + src.length);
+            out[0] = 2; // streamType: screen video
+            out.set(src, 1);
+            wsRef.current.send(out.buffer);
+          }
+        });
+
+        // When stream ends (user clicks "Stop sharing"), stop screen share
+        videoTrack.addEventListener('ended', () => {
+          stopScreenShare();
+        });
+      } else {
+        // Fallback: canvas JPEG (Firefox without WebCodecs H.264 support)
+        screenCodecRef.current = 'jpeg';
+
+        // Create video element to display captured frames
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        await video.play();
+        screenVideoRef.current = video;
+
+        // Create canvas for capturing frames (720p)
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 720;
+        screenCanvasRef.current = canvas;
+        const ctx = canvas.getContext('2d');
+
+        // Capture loop: toDataURL is synchronous — no overlapping canvas reads,
+        // no async queue buildup. Self-scheduling via setTimeout prevents drift.
+        const FRAME_MS = 33; // 30 FPS
+        function captureFrame() {
+          if (!screenStreamRef.current) return;
+          if (!screenVideoRef.current || !screenCanvasRef.current) return;
+          const start = performance.now();
+          ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
+          const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
+          }
+          // Schedule next frame — subtract encode time to maintain 30 FPS
+          const elapsed = performance.now() - start;
+          screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
+        }
+        screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
+
+        // Stop sharing when user clicks browser's "Stop sharing" button
+        stream.getVideoTracks()[0].addEventListener('ended', () => {
+          stopScreenShare();
+        });
+      }
     } catch (err) {
       if (err.name !== 'AbortError' && err.name !== 'NotAllowedError') {
         console.error('Screen share failed:', err);
@@ -877,18 +957,13 @@ export default function useRoom(token) {
   }, []);
 
   const stopScreenShare = useCallback(() => {
-    if (screenIntervalRef.current) {
-      clearTimeout(screenIntervalRef.current);
-      screenIntervalRef.current = null;
+    // Stop H.264 encoder
+    if (screenH264EncoderRef.current) {
+      try { screenH264EncoderRef.current.stop(); } catch { /* ignore */ }
+      screenH264EncoderRef.current = null;
     }
-    if (screenVideoRef.current) {
-      screenVideoRef.current.pause();
-      screenVideoRef.current.srcObject = null;
-      screenVideoRef.current = null;
-    }
-    if (screenCanvasRef.current) {
-      screenCanvasRef.current = null;
-    }
+    screenCodecRef.current = null;
+
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -930,5 +1005,9 @@ export default function useRoom(token) {
     localMicLevel,
     voiceStats,
     screenStats,
+    screenCodec: screenCodecRef.current,
+    setScreenVideoHandler: useCallback((handler) => {
+      screenVideoHandlerRef.current = handler;
+    }, []),
   };
 }
