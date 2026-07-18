@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useRef, useEffect } from 'react';
 import useRoom from './hooks/useRoom';
-import ParticipantList from './ParticipantList';
-import Controls from './Controls';
-import ScreenShareViewer from './ScreenShareViewer';
+import UserGrid from './components/UserGrid';
+import ScreenView from './components/ScreenView';
+import StreamPane from './components/StreamPane';
+import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
 
 export default function Room({ token, onLeave }) {
@@ -28,7 +29,36 @@ export default function Room({ token, onLeave }) {
     localMicLevel,
     voiceStats,
     screenStats,
+    screenCodec,
+    setScreenVideoHandler,
   } = useRoom(token);
+
+  // StreamPane imperative ref — used by useRoom to render decoded H.264 frames
+  const streamPaneRef = useRef(null);
+  const [renderTarget, setRenderTarget] = useState(null);
+
+  // Register render target with useRoom when StreamPane mounts
+  const handleStreamPaneReady = useCallback((canvas) => {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const handler = {
+      renderFrame(frame) {
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        ctx.drawImage(frame, 0, 0);
+      },
+      clear() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      },
+    };
+    setScreenVideoHandler(handler);
+  }, [setScreenVideoHandler]);
+
+  const hasScreenShare = screenTrack && (screenTrack.dataUrl || screenCodec === 'h264');
+
+  // ---- Controls callbacks ----
 
   const handleShareScreen = useCallback(() => {
     if (isSharingScreen) {
@@ -38,12 +68,26 @@ export default function Room({ token, onLeave }) {
     }
   }, [isSharingScreen, startScreenShare, stopScreenShare]);
 
-  const [showStats, setShowStats] = useState(false);
-
   const handleLeave = useCallback(() => {
     leaveRoom();
     onLeave();
   }, [leaveRoom, onLeave]);
+
+  const handleToggleMute = useCallback((participant) => {
+    if (participant.isLocal) {
+      toggleMute();
+    } else {
+      toggleUserMute(participant.nickname);
+    }
+  }, [toggleMute, toggleUserMute]);
+
+  const handleVolumeChange = useCallback((gain) => {
+    setRemoteVolume(gain);
+  }, [setRemoteVolume]);
+
+  const [showStats, setShowStats] = useState(false);
+
+  // ---- Connection states ----
 
   if (connectionState === 'connecting') {
     return (
@@ -84,37 +128,44 @@ export default function Room({ token, onLeave }) {
         </div>
       </div>
 
-      {/* Main area: screen share + sidebar */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Screen share area */}
-        <ScreenShareViewer screenTrack={screenTrack} onVolumeChange={setScreenAudioVolume} />
+      {/* Main area */}
+      {hasScreenShare ? (
+        <ScreenView
+          participants={participants}
+          onToggleMute={handleToggleMute}
+          onToggleDeafen={toggleDeafen}
+          screenAudioVolume={100}
+          onScreenAudioVolumeChange={(v) => setScreenAudioVolume(v / 100)}
+        >
+          <StreamPane ref={(node) => {
+            if (node) {
+              const canvas = node.querySelector('canvas');
+              if (canvas) handleStreamPaneReady(canvas);
+            }
+          }} />
+        </ScreenView>
+      ) : (
+        <UserGrid
+          participants={participants}
+          onToggleMute={handleToggleMute}
+          onToggleDeafen={toggleDeafen}
+        />
+      )}
 
-        {/* Sidebar */}
-        <div className="w-56 p-3 border-l border-gray-800 overflow-y-auto flex-shrink-0">
-          <ParticipantList
-            participants={participants}
-            audioLevels={audioLevels}
-            onSetUserVolume={setUserVolume}
-            onToggleUserMute={toggleUserMute}
-            isUserMuted={isUserMuted}
-          />
-        </div>
-      </div>
-
-      {/* Controls bar */}
-      <Controls
+      {/* Bottom bar */}
+      <BottomBar
         isMuted={isMuted}
-        onToggleMute={toggleMute}
         isDeafened={isDeafened}
+        isSharing={isSharingScreen}
+        micLevel={localMicLevel}
+        onToggleMute={toggleMute}
         onToggleDeafen={toggleDeafen}
         onShareScreen={handleShareScreen}
-        isSharing={isSharingScreen}
         onLeave={handleLeave}
-        onVolumeChange={setRemoteVolume}
-        micLevel={localMicLevel}
+        onVolumeChange={handleVolumeChange}
       />
 
-      {/* Version indicator — bottom-left */}
+      {/* Version indicator */}
       <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
         <span className="text-[10px] text-gray-700 select-none">{__APP_VERSION__}</span>
       </div>
