@@ -43,6 +43,7 @@ export default function useRoom(token) {
   const screenCodecRef = useRef(null);
   const screenVideoHandlerRef = useRef(null);
   const screenAudioEnabledRef = useRef(true); // gated by viewingShare in Room
+  const screenDescRef = useRef(null);        // AVC decoder config from encoder metadata
   const screenAudioVolumeRef = useRef(1.0);
   const speakingTimeoutRef = useRef({});
   const audioPlayersRef = useRef({});
@@ -113,8 +114,21 @@ export default function useRoom(token) {
         const streamType = data[2 + nickLen];
         const opusPacket = data.slice(2 + nickLen + 1);
 
-        // Screen video (H.264 NAL unit) — no Opus decode
+        // Screen video config (AVC decoder description) — streamType 3
+        if (streamType === 3) {
+          screenDescRef.current = opusPacket.buffer.slice(
+            opusPacket.byteOffset, opusPacket.byteOffset + opusPacket.byteLength
+          );
+          return;
+        }
+
+        // Screen video (H.264 NAL unit) — streamType 2
         if (streamType === 2) {
+          // Track screen stats
+          statsRef.current.screenPkts++;
+          statsRef.current.screenBytes += event.data.byteLength;
+          statsRef.current.screenBytesWindow += event.data.byteLength;
+
           if (screenH264DecoderRef.current) {
             try {
               const chunk = new EncodedVideoChunk({
@@ -285,10 +299,7 @@ export default function useRoom(token) {
         case 'screen-started': {
           setScreenTrack({ dataUrl: null, from: msg.nickname, hasAudio: !!msg.hasAudio, codec: msg.codec || 'jpeg' });
 
-          // Set up H.264 decoder if sharer is using it.
-          // Don't require screenVideoHandlerRef to be set yet — StreamPane
-          // mounts AFTER this state update triggers a re-render. Frames
-          // arriving before the handler is ready are buffered by the decoder.
+          // Set up H.264 decoder if sharer is using it
           if (msg.codec === 'h264' && isH264Supported()) {
             if (screenH264DecoderRef.current) {
               screenH264DecoderRef.current.close();
@@ -298,7 +309,7 @@ export default function useRoom(token) {
                 screenVideoHandlerRef.current.renderFrame(frame);
               }
               frame.close();
-            });
+            }, screenDescRef.current);
             screenCodecRef.current = 'h264';
           } else {
             screenCodecRef.current = 'jpeg';
@@ -892,7 +903,18 @@ export default function useRoom(token) {
         screenCodecRef.current = 'h264';
         const videoTrack = stream.getVideoTracks()[0];
 
-        screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk) => {
+        screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk, desc) => {
+          // Send AVC decoder config description once (streamType 3)
+          if (desc) {
+            const descArr = new Uint8Array(desc);
+            const dout = new Uint8Array(1 + descArr.length);
+            dout[0] = 3; // streamType: screen video config
+            dout.set(descArr, 1);
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(dout.buffer);
+            }
+          }
+
           // Track screen stats
           statsRef.current.screenPkts++;
           statsRef.current.screenPktsWindow++;

@@ -7,15 +7,19 @@ const BITRATE = 1_000_000; // 1 Mbps
 const FRAMERATE = 30;
 const KEYFRAME_INTERVAL = 90; // keyframe every 3 seconds at 30fps
 
-/** Check if WebCodecs API is available in this browser. */
 export function isH264Supported() {
-  return typeof VideoEncoder !== 'undefined' && typeof VideoDecoder !== 'undefined';
+  return typeof VideoEncoder !== 'undefined'
+    && typeof VideoDecoder !== 'undefined'
+    && typeof MediaStreamTrackProcessor !== 'undefined';
 }
 
 /**
  * Start encoding a MediaStreamTrack as H.264.
- * Calls onChunk(EncodedVideoChunk) for each encoded frame.
- * Returns { stop } to stop encoding.
+ * @param {MediaStreamTrack} track
+ * @param {(chunk: EncodedVideoChunk, desc: ArrayBuffer|null) => void} onChunk
+ *   Called for each encoded frame. `desc` is the decoder config description
+ *   (AVC record) on the first output; null for subsequent frames.
+ * @returns {{ stop: () => Promise<void> }}
  */
 export function createH264Encoder(track, onChunk) {
   let frameCount = 0;
@@ -25,9 +29,10 @@ export function createH264Encoder(track, onChunk) {
   const reader = processor.readable.getReader();
 
   const encoder = new VideoEncoder({
-    output: (chunk) => {
+    output: (chunk, metadata) => {
       if (stopped) return;
-      onChunk(chunk);
+      const desc = metadata?.decoderConfig?.description || null;
+      onChunk(chunk, desc);
     },
     error: (e) => {
       console.error('H.264 encoder error:', e);
@@ -43,16 +48,13 @@ export function createH264Encoder(track, onChunk) {
     bitrateMode: 'constant',
   });
 
-  // Read raw VideoFrame from track and pump into encoder
   async function pump() {
     try {
       while (!stopped) {
         const { done, value } = await reader.read();
         if (done || stopped) break;
-
         const isKey = frameCount % KEYFRAME_INTERVAL === 0;
         encoder.encode(value, { keyFrame: isKey });
-        // Backpressure: if encoder queue is backing up, yield to let it drain
         if (encoder.encodeQueueSize > 10) {
           await new Promise(r => setTimeout(r, 5));
         }
@@ -78,10 +80,11 @@ export function createH264Encoder(track, onChunk) {
 
 /**
  * Create an H.264 decoder.
- * Calls onFrame(VideoFrame) for each decoded frame.
- * Returns { decode, close }.
+ * @param {(frame: VideoFrame) => void} onFrame
+ * @param {ArrayBuffer} [description] — AVC decoder config record from the encoder
+ * @returns {{ decode: (chunk: EncodedVideoChunk) => void, close: () => void }}
  */
-export function createH264Decoder(onFrame) {
+export function createH264Decoder(onFrame, description) {
   let configured = false;
 
   const decoder = new VideoDecoder({
@@ -96,7 +99,10 @@ export function createH264Decoder(onFrame) {
   return {
     decode(chunk) {
       if (!configured) {
-        decoder.configure({ codec: SCREEN_CODEC });
+        decoder.configure({
+          codec: SCREEN_CODEC,
+          ...(description ? { description } : {}),
+        });
         configured = true;
       }
       try {

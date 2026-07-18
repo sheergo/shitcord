@@ -92,22 +92,16 @@ export default function Room({ token, onLeave }) {
     }
   }, [setScreenVideoHandler]);
 
-  // Screen share: only show when user clicked to view
+  // Screen share: only show when user explicitly clicked to view a stream
   const hasScreenShare = !!(viewingShare && screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
 
-  // Auto-open when a new screen share starts
-  const prevFrom = useRef(null);
-  const currentFrom = screenTrack?.from || null;
-  if (currentFrom && currentFrom !== prevFrom.current) {
-    prevFrom.current = currentFrom;
-    if (!viewingShare) {
-      setTimeout(() => handleViewShare(currentFrom), 0);
-    }
+  // When sharer stops, close the view
+  const prevHasTrack = useRef(false);
+  const hasTrack = !!(screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
+  if (!hasTrack && prevHasTrack.current && viewingShare) {
+    handleCloseStream();
   }
-  if (!currentFrom && prevFrom.current) {
-    prevFrom.current = null;
-    if (viewingShare) handleCloseStream();
-  }
+  prevHasTrack.current = hasTrack;
 
   const handleClickShare = useCallback((participant) => {
     if (participant.isSharing) handleViewShare(participant.nickname);
