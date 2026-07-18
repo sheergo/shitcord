@@ -6,31 +6,15 @@ import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
 
-/* Discord-like soft colors — assigned randomly per-user on join */
+/* Discord-like soft colors — stable per-nickname via hash */
 const USER_COLORS = [
-  '#5865F2', // blurple
-  '#57F287', // green
-  '#FEE75C', // yellow
-  '#EB459E', // fuchsia
-  '#ED4245', // red
-  '#FAA61A', // orange
-  '#45C9F0', // light blue
-  '#9B59B6', // purple
-  '#1ABC9C', // teal
-  '#E67E22', // dark orange
-  '#3498DB', // blue
-  '#2ECC71', // emerald
+  '#5865F2', '#57F287', '#FEE75C', '#EB459E', '#ED4245', '#FAA61A',
+  '#45C9F0', '#9B59B6', '#1ABC9C', '#E67E22', '#3498DB', '#2ECC71',
 ];
-
-/* Assign a stable color to each nickname */
-const colorAssignments = {};
-let colorIdx = 0;
 function getColor(nickname) {
-  if (!(nickname in colorAssignments)) {
-    colorAssignments[nickname] = USER_COLORS[colorIdx % USER_COLORS.length];
-    colorIdx++;
-  }
-  return colorAssignments[nickname];
+  let hash = 0;
+  for (let i = 0; i < (nickname || '').length; i++) hash = nickname.charCodeAt(i) + ((hash << 5) - hash);
+  return USER_COLORS[Math.abs(hash) % USER_COLORS.length];
 }
 
 export default function Room({ token, onLeave }) {
@@ -49,6 +33,7 @@ export default function Room({ token, onLeave }) {
     isDeafened,
     toggleDeafen,
     toggleUserMute,
+    isUserMuted,
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
@@ -68,8 +53,8 @@ export default function Room({ token, onLeave }) {
       ...p,
       color: getColor(p.nickname),
       audioLevel: audioLevels[p.nickname] ?? 0,
-      // Map server `muted` field to `isMuted`; for local user use local state
-      isMuted: p.isLocal ? isMuted : (p.muted || false),
+      // isMuted: local=local mic state, remote=server mute OR user manually muted them
+      isMuted: p.isLocal ? isMuted : (p.muted || isUserMuted(p.nickname)),
       isDeafened: p.isLocal ? isDeafened : false,
     })),
   [participants, audioLevels, isMuted, isDeafened]);

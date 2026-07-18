@@ -1,5 +1,3 @@
-import { useMemo } from 'react';
-
 function toLevel(level) {
   return Math.min(100, Math.round((level || 0) * 2000));
 }
@@ -73,22 +71,19 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
     ? { boxShadow: '0 0 0 4px #22c55e, 0 0 16px #22c55e44' }
     : {};
 
-  // Audio level arc — follows bottom contour of circle.
-  // State indicator: green when talking, red when muted/deafened, dim otherwise.
+  // Audio level arc — full bottom contour, state-based color + opacity.
+  // Speaking (audio detected): green glow, full arc
+  // Muted/deafened: red, solid, full arc
+  // Idle (no audio): barely visible
+  const hasAudio = lvl > 0;
   const arcColor = isMutedOrDeaf ? '#ef4444'
-    : p.isSpeaking ? '#22c55e'
-    : 'rgba(255,255,255,0.15)';
-  const arcSweep = (lvl / 100) * Math.PI;
-  const arcD = useMemo(() => {
-    const r = 44, cx = 50, cy = 50;
-    const start = Math.PI;
-    const end = start + arcSweep;
-    const x1 = cx + r * Math.cos(start);
-    const y1 = cy + r * Math.sin(start);
-    const x2 = cx + r * Math.cos(end);
-    const y2 = cy + r * Math.sin(end);
-    return `M ${x1} ${y1} A ${r} ${r} 0 ${arcSweep > Math.PI ? 1 : 0} 1 ${x2} ${y2}`;
-  }, [arcSweep]);
+    : (hasAudio || p.isSpeaking) ? '#22c55e'
+    : 'rgba(255,255,255,0.10)';
+  const arcOpacity = isMutedOrDeaf ? 1
+    : hasAudio ? Math.min(1, 0.3 + (lvl / 100) * 0.7)  // 0.3-1.0 based on level
+    : 0.25;
+  // Full semicircle arc (no sweep — always spans bottom 180°)
+  const arcD = 'M 6 50 A 44 44 0 0 1 94 50';
 
   const showOverlay = isCircle && isMutedOrDeaf;
 
@@ -160,17 +155,11 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       {/* Audio level arc — bottom contour, state-based color */}
       <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100">
         <path
-          d="M 6 50 A 44 44 0 0 1 94 50"
-          fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="3" strokeLinecap="round"
+          d={arcD}
+          fill="none" stroke={arcColor} strokeWidth="3" strokeLinecap="round"
+          className="transition-all duration-300"
+          style={{ opacity: arcOpacity }}
         />
-        {lvl > 0 && (
-          <path
-            d={arcD}
-            fill="none" stroke={arcColor} strokeWidth="3" strokeLinecap="round"
-            className="transition-all duration-200"
-            style={{ opacity: p.isSpeaking ? 0.9 : isMutedOrDeaf ? 1 : 0.4 }}
-          />
-        )}
       </svg>
 
       {/* Bottom controls */}
