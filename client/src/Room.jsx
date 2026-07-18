@@ -6,7 +6,6 @@ import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
 
-/* Discord-like soft colors — stable per-nickname via hash */
 const USER_COLORS = [
   '#5865F2', '#57F287', '#FEE75C', '#EB459E', '#ED4245', '#FAA61A',
   '#45C9F0', '#9B59B6', '#1ABC9C', '#E67E22', '#3498DB', '#2ECC71',
@@ -19,62 +18,29 @@ function getColor(nickname) {
 
 export default function Room({ token, onLeave }) {
   const {
-    participants,
-    isMuted,
-    toggleMute,
-    connectionState,
-    connectionError,
-    leaveRoom,
-    screenTrack,
-    isSharingScreen,
-    startScreenShare,
-    stopScreenShare,
-    setRemoteVolume,
-    isDeafened,
-    toggleDeafen,
-    toggleUserMute,
-    isUserMuted,
-    setScreenAudioVolume,
-    audioLevels,
-    localMicLevel,
-    voiceStats,
-    screenStats,
-    screenCodec,
-    setScreenVideoHandler,
-    setScreenAudioEnabled,
+    participants, isMuted, toggleMute, connectionState, connectionError,
+    leaveRoom, screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
+    setRemoteVolume, isDeafened, toggleDeafen, toggleUserMute, isUserMuted,
+    setScreenAudioVolume, audioLevels, localMicLevel, voiceStats, screenStats,
+    screenCodec, setScreenVideoHandler, setScreenAudioEnabled,
   } = useRoom(token);
 
   const [viewingShare, setViewingShare] = useState(null);
   const [screenVol, setScreenVol] = useState(100);
 
-  // Gate screen audio: only play when viewing the stream
-  const handleViewShare = useCallback((nickname) => {
-    setViewingShare(nickname);
-    setScreenAudioEnabled(true);
-  }, [setScreenAudioEnabled]);
-
-  const handleCloseStream = useCallback(() => {
-    setViewingShare(null);
-    setScreenAudioEnabled(false);
-  }, [setScreenAudioEnabled]);
-
-  // Merge audioLevels, isMuted, isDeafened, and color into participant objects.
-  // Server sends `muted`; UserBadge expects `isMuted`. Local mute state is
-  // separate because server doesn't echo user-muted back to the sender.
   const participantsMerged = useMemo(() =>
     participants.map((p) => ({
       ...p,
       color: getColor(p.nickname),
       audioLevel: audioLevels[p.nickname] ?? 0,
-      // isMuted: local=local mic state, remote=server mute OR user manually muted them
       isMuted: p.isLocal ? isMuted : (p.muted || isUserMuted(p.nickname)),
       isDeafened: p.isLocal ? isDeafened : false,
     })),
-  [participants, audioLevels, isMuted, isDeafened]);
+  [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
 
-  // Register StreamPane canvas for H.264 frame rendering
+  // Register canvas for H.264 frames (future use)
   const handleStreamPaneRef = useCallback((node) => {
-    if (node && node.canvas) {
+    if (node?.canvas) {
       const canvas = node.canvas;
       const ctx = canvas.getContext('2d');
       setScreenVideoHandler({
@@ -85,27 +51,29 @@ export default function Room({ token, onLeave }) {
           }
           ctx.drawImage(frame, 0, 0);
         },
-        clear() {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        },
+        clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); },
       });
     }
   }, [setScreenVideoHandler]);
 
-  // Screen share: only show when user explicitly clicked to view a stream
-  const hasScreenShare = !!(viewingShare && screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
+  const hasScreenShare = !!(viewingShare && screenTrack);
 
-  // When sharer stops, close the view
+  // Close when sharer stops
   const prevHasTrack = useRef(false);
-  const hasTrack = !!(screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
+  const hasTrack = !!screenTrack;
   if (!hasTrack && prevHasTrack.current && viewingShare) {
-    handleCloseStream();
+    // Use microtask to avoid render-phase state update
+    setTimeout(() => { setViewingShare(null); setScreenAudioEnabled(false); }, 0);
   }
   prevHasTrack.current = hasTrack;
 
-  const handleClickShare = useCallback((participant) => {
-    if (participant.isSharing) handleViewShare(participant.nickname);
-  }, [handleViewShare]);
+  const handleClickShare = useCallback((p) => {
+    if (p.isSharing) { setViewingShare(p.nickname); setScreenAudioEnabled(true); }
+  }, [setScreenAudioEnabled]);
+
+  const handleCloseStream = useCallback(() => {
+    setViewingShare(null); setScreenAudioEnabled(false);
+  }, [setScreenAudioEnabled]);
 
   const handleShareScreen = useCallback(() => {
     isSharingScreen ? stopScreenShare() : startScreenShare();
@@ -113,12 +81,9 @@ export default function Room({ token, onLeave }) {
 
   const handleLeave = useCallback(() => { leaveRoom(); onLeave(); }, [leaveRoom, onLeave]);
 
-  const handleToggleMute = useCallback((participant) => {
-    if (participant.isLocal) toggleMute();
-    else toggleUserMute(participant.nickname);
+  const handleToggleMute = useCallback((p) => {
+    p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
-
-  const handleVolumeChange = useCallback((gain) => setRemoteVolume(gain), [setRemoteVolume]);
 
   const [showStats, setShowStats] = useState(false);
 
@@ -149,7 +114,6 @@ export default function Room({ token, onLeave }) {
 
   return (
     <div className="flex flex-col h-full bg-gray-950">
-      {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 bg-gray-900 border-b border-gray-800">
         <div className="flex items-center gap-2">
           <span className="text-green-400 text-lg">{'🟢'}</span>
@@ -172,7 +136,7 @@ export default function Room({ token, onLeave }) {
           screenAudioVolume={screenVol}
           onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
         >
-          <StreamPane ref={handleStreamPaneRef} />
+          <StreamPane ref={handleStreamPaneRef} dataUrl={screenTrack?.dataUrl || null} />
         </ScreenView>
       ) : (
         <UserGrid
@@ -184,27 +148,18 @@ export default function Room({ token, onLeave }) {
       )}
 
       <BottomBar
-        isMuted={isMuted}
-        isDeafened={isDeafened}
-        isSharing={isSharingScreen}
-        micLevel={localMicLevel}
-        onToggleMute={toggleMute}
-        onToggleDeafen={toggleDeafen}
-        onShareScreen={handleShareScreen}
-        onLeave={handleLeave}
-        onVolumeChange={handleVolumeChange}
+        isMuted={isMuted} isDeafened={isDeafened} isSharing={isSharingScreen}
+        micLevel={localMicLevel} onToggleMute={toggleMute} onToggleDeafen={toggleDeafen}
+        onShareScreen={handleShareScreen} onLeave={handleLeave}
+        onVolumeChange={(g) => setRemoteVolume(g)}
       />
 
       <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
         <span className="text-[10px] text-gray-700 select-none">{__APP_VERSION__}</span>
       </div>
 
-      <StatsPanel
-        voiceStats={voiceStats}
-        screenStats={screenStats}
-        visible={showStats}
-        onToggle={() => setShowStats((v) => !v)}
-      />
+      <StatsPanel voiceStats={voiceStats} screenStats={screenStats}
+        visible={showStats} onToggle={() => setShowStats((v) => !v)} />
     </div>
   );
 }

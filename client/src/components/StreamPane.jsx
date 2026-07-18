@@ -1,11 +1,10 @@
-import { useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useRef, forwardRef, useImperativeHandle } from 'react';
 
-const StreamPane = forwardRef(function StreamPane({ onFullscreenToggle }, ref) {
+const StreamPane = forwardRef(function StreamPane({ dataUrl }, ref) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
 
-  // Render a decoded VideoFrame onto the internal canvas
-  const renderFrame = useCallback((frame) => {
+  const renderFrame = (frame) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -14,41 +13,29 @@ const StreamPane = forwardRef(function StreamPane({ onFullscreenToggle }, ref) {
     }
     const ctx = canvas.getContext('2d');
     ctx.drawImage(frame, 0, 0);
-  }, []);
+  };
 
-  const clear = useCallback(() => {
+  const clear = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }, []);
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
 
-  // Expose imperative handles to parent via ref
   useImperativeHandle(ref, () => ({
-    get canvas() { return canvasRef.current; },
     renderFrame,
     clear,
-    requestFullscreen() {
-      if (containerRef.current) containerRef.current.requestFullscreen();
-    },
-  }), [renderFrame, clear]);
-
-  useEffect(() => {
-    function onFullscreenChange() {
-      if (!document.fullscreenElement && onFullscreenToggle) {
-        // fullscreen exited externally (Escape key)
-      }
-    }
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, [onFullscreenToggle]);
+    get canvas() { return canvasRef.current; },
+  }), []);
 
   return (
     <div ref={containerRef} className="relative flex-1 bg-black rounded-lg overflow-hidden border border-gray-800 min-h-0">
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full object-contain"
-      />
+      {dataUrl ? (
+        <img src={dataUrl} className="absolute inset-0 w-full h-full object-contain" alt="Screen share" />
+      ) : (
+        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+      )}
       <button
         onClick={() => {
           if (!containerRef.current) return;

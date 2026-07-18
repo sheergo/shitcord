@@ -944,84 +944,43 @@ export default function useRoom(token) {
         };
       }
 
-      // ---- Screen video via H.264 WebCodecs ----
-      if (isH264Supported()) {
-        screenCodecRef.current = 'h264';
-        const videoTrack = stream.getVideoTracks()[0];
+      // ---- Screen video via JPEG canvas capture (proven path) ----
+      screenCodecRef.current = 'jpeg';
 
-        screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk, desc) => {
-          // Send AVC decoder config description once (streamType 3)
-          if (desc) {
-            const descArr = new Uint8Array(desc);
-            const dout = new Uint8Array(1 + descArr.length);
-            dout[0] = 3; // streamType: screen video config
-            dout.set(descArr, 1);
-            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-              wsRef.current.send(dout.buffer);
-            }
-          }
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      await video.play();
+      screenVideoRef.current = video;
 
-          // Track screen stats
-          statsRef.current.screenPkts++;
-          statsRef.current.screenPktsWindow++;
-          statsRef.current.screenBytes += chunk.byteLength;
-          statsRef.current.screenBytesWindow += chunk.byteLength;
+      const canvas = document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 720;
+      screenCanvasRef.current = canvas;
+      const ctx = canvas.getContext('2d');
 
-          // Send encoded chunk as binary via WebSocket
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            const src = new Uint8Array(chunk.byteLength);
-            chunk.copyTo(src);
-            const out = new Uint8Array(1 + src.length);
-            out[0] = 2; // streamType: screen video
-            out.set(src, 1);
-            wsRef.current.send(out.buffer);
-          }
-        });
-
-        // When stream ends (user clicks "Stop sharing"), stop screen share
-        videoTrack.addEventListener('ended', () => {
-          stopScreenShare();
-        });
-      } else {
-        // Fallback: canvas JPEG (Firefox without WebCodecs H.264 support)
-        screenCodecRef.current = 'jpeg';
-
-        // Create video element to display captured frames
-        const video = document.createElement('video');
-        video.srcObject = stream;
-        await video.play();
-        screenVideoRef.current = video;
-
-        // Create canvas for capturing frames (720p)
-        const canvas = document.createElement('canvas');
-        canvas.width = 1280;
-        canvas.height = 720;
-        screenCanvasRef.current = canvas;
-        const ctx = canvas.getContext('2d');
-
-        // Capture loop: toDataURL is synchronous — no overlapping canvas reads,
-        // no async queue buildup. Self-scheduling via setTimeout prevents drift.
-        const FRAME_MS = 33; // 30 FPS
-        function captureFrame() {
-          if (!screenStreamRef.current) return;
-          if (!screenVideoRef.current || !screenCanvasRef.current) return;
-          const start = performance.now();
-          ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
-          const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
-          }
-          // Schedule next frame — subtract encode time to maintain 30 FPS
-          const elapsed = performance.now() - start;
-          screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
+      const FRAME_MS = 33; // 30 FPS
+      function captureFrame() {
+        if (!screenStreamRef.current) return;
+        if (!screenVideoRef.current || !screenCanvasRef.current) return;
+        const start = performance.now();
+        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
+        const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
         }
-        screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
-
-        // Stop sharing when user clicks browser's "Stop sharing" button
-        stream.getVideoTracks()[0].addEventListener('ended', () => {
-          stopScreenShare();
-        });
+        // Track screen stats
+        statsRef.current.screenPkts++;
+        statsRef.current.screenPktsWindow++;
+        statsRef.current.screenBytes += base64.length;
+        statsRef.current.screenBytesWindow += base64.length;
+        const elapsed = performance.now() - start;
+        screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
       }
+      screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
+
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        stopScreenShare();
+      });
     } catch (err) {
       if (err.name !== 'AbortError' && err.name !== 'NotAllowedError') {
         console.error('Screen share failed:', err);
