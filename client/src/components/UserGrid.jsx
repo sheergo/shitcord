@@ -1,6 +1,6 @@
 import UserBadge from './UserBadge';
 
-export default function UserGrid({ participants, onToggleMute, onToggleDeafen }) {
+export default function UserGrid({ participants, onToggleMute, onToggleDeafen, onClickShare }) {
   if (participants.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -10,7 +10,6 @@ export default function UserGrid({ participants, onToggleMute, onToggleDeafen })
   }
 
   const count = participants.length;
-  // Layout: center the grid, let circles fill naturally
   const gridClass = count <= 2
     ? 'flex items-center justify-center gap-6'
     : 'flex flex-wrap items-center justify-center gap-4';
@@ -25,6 +24,7 @@ export default function UserGrid({ participants, onToggleMute, onToggleDeafen })
             variant="circle"
             onToggleMute={onToggleMute}
             onToggleDeafen={onToggleDeafen}
+            onClickShare={onClickShare}
           />
         ))}
       </div>

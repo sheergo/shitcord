@@ -31,7 +31,8 @@ export default function Room({ token, onLeave }) {
     setScreenVideoHandler,
   } = useRoom(token);
 
-  const streamPaneRef = useRef(null);
+  // Which sharing user's stream is being actively viewed (click-to-expand)
+  const [viewingShare, setViewingShare] = useState(null);
 
   // Merge audioLevels into participants for UserBadge display
   const participantsWithLevels = useMemo(() =>
@@ -42,7 +43,6 @@ export default function Room({ token, onLeave }) {
   [participants, audioLevels]);
 
   // Register StreamPane canvas with useRoom for H.264 frame rendering.
-  // Called when StreamPane mounts (ref callback).
   const handleStreamPaneRef = useCallback((node) => {
     if (node && node.canvas) {
       const canvas = node.canvas;
@@ -63,7 +63,34 @@ export default function Room({ token, onLeave }) {
     }
   }, [setScreenVideoHandler]);
 
-  const hasScreenShare = !!(screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
+  // Only show ScreenView when user explicitly clicked to view a stream
+  const hasScreenShare = !!(viewingShare && screenTrack && (screenTrack.dataUrl || screenCodec === 'h264'));
+
+  // Auto-set viewingShare when a new screen share starts, so it expands
+  const prevScreenTrack = useRef(null);
+  if (screenTrack && screenTrack !== prevScreenTrack.current) {
+    prevScreenTrack.current = screenTrack;
+    if (!viewingShare && screenTrack.from) {
+      // Defer state update via setTimeout to avoid render-phase setState
+      setTimeout(() => setViewingShare(screenTrack.from), 0);
+    }
+  }
+  if (!screenTrack && prevScreenTrack.current) {
+    prevScreenTrack.current = null;
+    if (viewingShare) setViewingShare(null);
+  }
+
+  // Called when user clicks a sharing badge
+  const handleClickShare = useCallback((participant) => {
+    if (participant.isSharing) {
+      setViewingShare(participant.nickname);
+    }
+  }, []);
+
+  // Close stream view, go back to grid
+  const handleCloseStream = useCallback(() => {
+    setViewingShare(null);
+  }, []);
 
   const handleShareScreen = useCallback(() => {
     if (isSharingScreen) {
@@ -129,6 +156,15 @@ export default function Room({ token, onLeave }) {
           <span className="font-semibold">Lobby</span>
           <span className="text-gray-500 text-sm">&middot; {participants.length} connected</span>
         </div>
+        {/* Close stream button when viewing */}
+        {hasScreenShare && (
+          <button
+            onClick={handleCloseStream}
+            className="px-3 py-1 text-sm bg-gray-800 hover:bg-gray-700 rounded-lg transition-colors"
+          >
+            {'✕'} Close stream
+          </button>
+        )}
       </div>
 
       {/* Main area */}
@@ -137,6 +173,7 @@ export default function Room({ token, onLeave }) {
           participants={participantsWithLevels}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
+          onToggleShare={handleClickShare}
           screenAudioVolume={100}
           onScreenAudioVolumeChange={(v) => setScreenAudioVolume(v / 100)}
         >
@@ -147,6 +184,7 @@ export default function Room({ token, onLeave }) {
           participants={participantsWithLevels}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
+          onClickShare={handleClickShare}
         />
       )}
 
