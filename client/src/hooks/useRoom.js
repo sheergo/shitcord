@@ -242,7 +242,6 @@ export default function useRoom(token) {
           latestScreenRef.current = {
             dataUrl: `data:image/jpeg;base64,${msg.data}`,
             from: msg.from,
-            hasAudio: true, // preserved below
           };
           if (!screenRafRef.current) {
             screenRafRef.current = requestAnimationFrame(() => {
@@ -250,7 +249,7 @@ export default function useRoom(token) {
               if (latestScreenRef.current) {
                 setScreenTrack((prev) => ({
                   ...latestScreenRef.current,
-                  hasAudio: prev?.hasAudio || latestScreenRef.current.hasAudio,
+                  hasAudio: prev?.hasAudio || false,
                 }));
               }
             });
@@ -637,7 +636,7 @@ export default function useRoom(token) {
 
       // Stop screen share
       if (screenIntervalRef.current) {
-        clearTimeout(screenIntervalRef.current);
+        cancelAnimationFrame(screenIntervalRef.current);
         screenIntervalRef.current = null;
       }
       if (screenVideoRef.current) {
@@ -781,10 +780,10 @@ export default function useRoom(token) {
       await video.play();
       screenVideoRef.current = video;
 
-      // Create canvas for capturing frames
+      // Create canvas for capturing frames (480p)
       const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 720;
+      canvas.width = 854;
+      canvas.height = 480;
       screenCanvasRef.current = canvas;
       const ctx = canvas.getContext('2d');
 
@@ -829,41 +828,37 @@ export default function useRoom(token) {
         };
       }
 
-      // Self-scheduling capture loop at 30 FPS.
-      // Each frame waits for the previous encode+send to finish before
-      // scheduling the next — prevents overlapping toBlob reads and
-      // the indefinite queue buildup that setInterval causes.
-      function captureFrame() {
-        if (!screenVideoRef.current || !screenCanvasRef.current) return;
-        if (!screenStreamRef.current) return; // stopped
-        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) { scheduleNext(); return; }
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const base64 = reader.result.split(',')[1];
-              if (
-                wsRef.current &&
-                wsRef.current.readyState === WebSocket.OPEN
-              ) {
-                wsRef.current.send(
-                  JSON.stringify({ type: 'screen', data: base64 }),
-                );
-              }
-              scheduleNext();
-            };
-            reader.readAsDataURL(blob);
-          },
-          'image/jpeg',
-          0.4,
-        );
+      // rAF-based capture loop at 24 FPS (480p).
+      // requestAnimationFrame is synced to display refresh, pauses when
+      // tab is hidden, and has no drift — unlike setTimeout.
+      let lastFrameTime = 0;
+      const FRAME_MS = 42; // 24 FPS
+      function captureLoop(now) {
+        if (!screenStreamRef.current) return;
+        if (now - lastFrameTime >= FRAME_MS) {
+          lastFrameTime = now;
+          if (screenVideoRef.current && screenCanvasRef.current) {
+            ctx.drawImage(screenVideoRef.current, 0, 0, 854, 480);
+            canvas.toBlob(
+              (blob) => {
+                if (!blob) return;
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                  const base64 = reader.result.split(',')[1];
+                  if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                    wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
+                  }
+                };
+                reader.readAsDataURL(blob);
+              },
+              'image/jpeg',
+              0.3,
+            );
+          }
+        }
+        screenIntervalRef.current = requestAnimationFrame(captureLoop);
       }
-      function scheduleNext() {
-        if (!screenStreamRef.current) return; // stopped
-        screenIntervalRef.current = setTimeout(captureFrame, 33);
-      }
-      scheduleNext();
+      screenIntervalRef.current = requestAnimationFrame(captureLoop);
 
       // Stop sharing when user clicks browser's "Stop sharing" button
       stream.getVideoTracks()[0].addEventListener('ended', () => {
@@ -878,7 +873,7 @@ export default function useRoom(token) {
 
   const stopScreenShare = useCallback(() => {
     if (screenIntervalRef.current) {
-      clearTimeout(screenIntervalRef.current);
+      cancelAnimationFrame(screenIntervalRef.current);
       screenIntervalRef.current = null;
     }
     if (screenVideoRef.current) {
