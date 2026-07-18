@@ -636,7 +636,7 @@ export default function useRoom(token) {
 
       // Stop screen share
       if (screenIntervalRef.current) {
-        cancelAnimationFrame(screenIntervalRef.current);
+        clearTimeout(screenIntervalRef.current);
         screenIntervalRef.current = null;
       }
       if (screenVideoRef.current) {
@@ -780,10 +780,10 @@ export default function useRoom(token) {
       await video.play();
       screenVideoRef.current = video;
 
-      // Create canvas for capturing frames (480p)
+      // Create canvas for capturing frames (720p)
       const canvas = document.createElement('canvas');
-      canvas.width = 854;
-      canvas.height = 480;
+      canvas.width = 1280;
+      canvas.height = 720;
       screenCanvasRef.current = canvas;
       const ctx = canvas.getContext('2d');
 
@@ -828,37 +828,23 @@ export default function useRoom(token) {
         };
       }
 
-      // rAF-based capture loop at 24 FPS (480p).
-      // requestAnimationFrame is synced to display refresh, pauses when
-      // tab is hidden, and has no drift — unlike setTimeout.
-      let lastFrameTime = 0;
-      const FRAME_MS = 42; // 24 FPS
-      function captureLoop(now) {
+      // Capture loop: toDataURL is synchronous — no overlapping canvas reads,
+      // no async queue buildup. Self-scheduling via setTimeout prevents drift.
+      const FRAME_MS = 33; // 30 FPS
+      function captureFrame() {
         if (!screenStreamRef.current) return;
-        if (now - lastFrameTime >= FRAME_MS) {
-          lastFrameTime = now;
-          if (screenVideoRef.current && screenCanvasRef.current) {
-            ctx.drawImage(screenVideoRef.current, 0, 0, 854, 480);
-            canvas.toBlob(
-              (blob) => {
-                if (!blob) return;
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                  const base64 = reader.result.split(',')[1];
-                  if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                    wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
-                  }
-                };
-                reader.readAsDataURL(blob);
-              },
-              'image/jpeg',
-              0.3,
-            );
-          }
+        if (!screenVideoRef.current || !screenCanvasRef.current) return;
+        const start = performance.now();
+        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
+        const base64 = canvas.toDataURL('image/jpeg', 0.4).split(',')[1];
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'screen', data: base64 }));
         }
-        screenIntervalRef.current = requestAnimationFrame(captureLoop);
+        // Schedule next frame — subtract encode time to maintain 30 FPS
+        const elapsed = performance.now() - start;
+        screenIntervalRef.current = setTimeout(captureFrame, Math.max(1, FRAME_MS - elapsed));
       }
-      screenIntervalRef.current = requestAnimationFrame(captureLoop);
+      screenIntervalRef.current = setTimeout(captureFrame, FRAME_MS);
 
       // Stop sharing when user clicks browser's "Stop sharing" button
       stream.getVideoTracks()[0].addEventListener('ended', () => {
@@ -873,7 +859,7 @@ export default function useRoom(token) {
 
   const stopScreenShare = useCallback(() => {
     if (screenIntervalRef.current) {
-      cancelAnimationFrame(screenIntervalRef.current);
+      clearTimeout(screenIntervalRef.current);
       screenIntervalRef.current = null;
     }
     if (screenVideoRef.current) {
