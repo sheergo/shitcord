@@ -89,13 +89,8 @@ export function createH264Decoder(onFrame, description) {
   let firstChunk = true;
 
   const decoder = new VideoDecoder({
-    output: (frame) => {
-      console.log('[H264 decoder] OUTPUT frame', frame.displayWidth, 'x', frame.displayHeight, 'timestamp', frame.timestamp);
-      onFrame(frame);
-    },
-    error: (e) => {
-      console.error('[H264 decoder] ERROR:', e.message, e);
-    },
+    output: (frame) => { onFrame(frame); },
+    error: (e) => { console.error('H.264 decoder error:', e); },
   });
 
   return {

@@ -22,7 +22,7 @@ export default function Room({ token, onLeave }) {
     leaveRoom, screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
     setRemoteVolume, isDeafened, toggleDeafen, toggleUserMute, isUserMuted,
     setScreenAudioVolume, audioLevels, localMicLevel, voiceStats, screenStats,
-    screenCodec, setScreenVideoHandler, setScreenAudioEnabled,
+    setScreenVideoHandler, setScreenAudioEnabled,
   } = useRoom(token);
 
   const [viewingShare, setViewingShare] = useState(null);
@@ -38,37 +38,28 @@ export default function Room({ token, onLeave }) {
     })),
   [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
 
-  // Register canvas for H.264 frames
   const handleStreamPaneRef = useCallback((node) => {
-    console.log('[Room] StreamPane ref callback, node:', !!node, 'canvas:', !!node?.canvas);
     if (node?.canvas) {
       const canvas = node.canvas;
-      console.log('[Room] canvas element:', canvas, 'size:', canvas.width, 'x', canvas.height);
       const ctx = canvas.getContext('2d');
-      console.log('[Room] got 2d context:', !!ctx);
       setScreenVideoHandler({
         renderFrame(frame) {
-          console.log('[Room handler] renderFrame called, frame:', frame.displayWidth, 'x', frame.displayHeight, 'canvas:', canvas.width, 'x', canvas.height);
           if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
             canvas.width = frame.displayWidth;
             canvas.height = frame.displayHeight;
           }
           ctx.drawImage(frame, 0, 0);
-          console.log('[Room handler] drawImage done');
         },
         clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); },
       });
-      console.log('[Room] screenVideoHandler registered');
     }
   }, [setScreenVideoHandler]);
 
   const hasScreenShare = !!(viewingShare && screenTrack);
 
-  // Close when sharer stops
   const prevHasTrack = useRef(false);
   const hasTrack = !!screenTrack;
   if (!hasTrack && prevHasTrack.current && viewingShare) {
-    // Use microtask to avoid render-phase state update
     setTimeout(() => { setViewingShare(null); setScreenAudioEnabled(false); }, 0);
   }
   prevHasTrack.current = hasTrack;
@@ -86,7 +77,6 @@ export default function Room({ token, onLeave }) {
   }, [isSharingScreen, startScreenShare, stopScreenShare]);
 
   const handleLeave = useCallback(() => { leaveRoom(); onLeave(); }, [leaveRoom, onLeave]);
-
   const handleToggleMute = useCallback((p) => {
     p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
@@ -97,7 +87,7 @@ export default function Room({ token, onLeave }) {
     return (
       <div className="flex items-center justify-center h-full bg-gray-950">
         <div className="text-center">
-          <div className="animate-spin text-4xl mb-4">{'⏳'}</div>
+          <div className="animate-spin text-4xl mb-4">⏳</div>
           <p className="text-gray-400">Connecting to room...</p>
         </div>
       </div>
@@ -122,7 +112,7 @@ export default function Room({ token, onLeave }) {
     <div className="flex flex-col h-full bg-gray-950">
       <div className="flex items-center justify-between px-4 py-3 bg-gray-900 border-b border-gray-800">
         <div className="flex items-center gap-2">
-          <span className="text-green-400 text-lg">{'🟢'}</span>
+          <span className="text-green-400 text-lg">🟢</span>
           <span className="font-semibold">Lobby</span>
           <span className="text-gray-500 text-sm">&middot; {participants.length} connected</span>
         </div>

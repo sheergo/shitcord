@@ -120,22 +120,16 @@ export default function useRoom(token) {
             opusPacket.byteOffset, opusPacket.byteOffset + opusPacket.byteLength
           );
           screenDescRef.current = buf;
-          console.log('[H264 recv] got config description,', buf.byteLength, 'bytes. Recreating decoder...');
 
           if (screenH264DecoderRef.current) {
             screenH264DecoderRef.current.close();
           }
           screenH264DecoderRef.current = createH264Decoder((frame) => {
-            console.log('[H264 recv] DECODED frame', frame.displayWidth, 'x', frame.displayHeight);
             if (screenVideoHandlerRef.current) {
-              console.log('[H264 recv] rendering frame via handler');
               screenVideoHandlerRef.current.renderFrame(frame);
-            } else {
-              console.log('[H264 recv] NO HANDLER — dropping frame');
             }
             frame.close();
           }, buf);
-          console.log('[H264 recv] decoder created with description');
           return;
         }
 
@@ -147,24 +141,16 @@ export default function useRoom(token) {
 
           if (screenH264DecoderRef.current) {
             try {
-              // Check for IDR NAL (type 5) — skip AVCC 4-byte length prefix
               const nalOffset = opusPacket.length > 4 ? 4 : 0;
               const nalType = opusPacket[nalOffset] & 0x1f;
-              const type = nalType === 5 ? 'key' : 'delta';
-              console.log('[H264 recv] chunk nalType=', nalType, 'type=', type, 'bytes=', opusPacket.length, 'firstBytes=', Array.from(opusPacket.slice(0, Math.min(8, opusPacket.length))));
-
               const chunk = new EncodedVideoChunk({
-                type,
+                type: nalType === 5 ? 'key' : 'delta',
                 data: opusPacket,
                 timestamp: 0,
                 duration: 33333,
               });
               screenH264DecoderRef.current.decode(chunk);
-            } catch (e) {
-              console.error('[H264 recv] decode error:', e);
-            }
-          } else {
-            console.log('[H264 recv] video chunk but NO DECODER');
+            } catch { /* skip */ }
           }
           return;
         }
@@ -962,19 +948,22 @@ export default function useRoom(token) {
       screenCodecRef.current = 'h264';
       const videoTrack = stream.getVideoTracks()[0];
       let screenFrameTs = 0;
+      let screenFrameCount = 0;
+      let screenDesc = null;
 
       screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk, desc) => {
-        // Send AVC decoder config description once (streamType 3)
-        if (desc) {
-          const descArr = new Uint8Array(desc);
+        // Store description and send as streamType 3 (once + on every keyframe for late joiners)
+        if (desc) screenDesc = desc;
+        if (screenDesc && screenFrameCount % 90 === 0) {
+          const descArr = new Uint8Array(screenDesc);
           const dout = new Uint8Array(1 + descArr.length);
           dout[0] = 3;
           dout.set(descArr, 1);
           if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
             wsRef.current.send(dout.buffer);
           }
-          console.log('[H264 sender] sent config description,', descArr.length, 'bytes');
         }
+        screenFrameCount++;
 
         statsRef.current.screenPkts++;
         statsRef.current.screenPktsWindow++;
@@ -989,7 +978,6 @@ export default function useRoom(token) {
           out.set(src, 1);
           wsRef.current.send(out.buffer);
         }
-        console.log('[H264 sender] sent chunk type=', chunk.type, 'bytes=', chunk.byteLength, 'ts=', screenFrameTs);
         screenFrameTs += 33333;
       });
 
