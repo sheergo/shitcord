@@ -3,7 +3,7 @@
 export const SCREEN_CODEC = 'avc1.4d0028'; // H.264 Constrained Baseline, Level 4.0
 const WIDTH = 1280;
 const HEIGHT = 720;
-const BITRATE = 1_000_000; // 1 Mbps
+const BITRATE = 2_000_000; // 2 Mbps
 const FRAMERATE = 30;
 const KEYFRAME_INTERVAL = 90; // keyframe every 3 seconds at 30fps
 
@@ -45,7 +45,7 @@ export function createH264Encoder(track, onChunk) {
     height: HEIGHT,
     bitrate: BITRATE,
     framerate: FRAMERATE,
-    bitrateMode: 'constant',
+    bitrateMode: 'variable',
   });
 
   async function pump() {
