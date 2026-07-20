@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus } from '../opus';
+import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus } from '../opus';
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 
@@ -788,6 +788,7 @@ export default function useRoom(token) {
 
       // Free Opus + RNNoise WASM
       try { freeOpus(); } catch { /* ignore */ }
+      try { freeScreenOpus(); } catch { /* ignore */ }
       try { freeRnnoise(); } catch { /* ignore */ }
 
       // Close WebSocket
@@ -913,6 +914,11 @@ export default function useRoom(token) {
 
       // ---- Screen audio capture via AudioWorklet ----
       if (hasAudio) {
+        // Initialize a dedicated Opus encoder for screen audio.
+        // Sharing the voice encoder would contaminate its internal prediction
+        // state — voice and system audio have completely different characteristics.
+        await initScreenOpus();
+
         const audioCtx = new AudioContext({ sampleRate: 48000 });
         screenAudioCtxRef.current = audioCtx;
         await audioCtx.audioWorklet.addModule('/opus-worklet.js');
@@ -930,7 +936,7 @@ export default function useRoom(token) {
 
         screenWorklet.port.onmessage = (event) => {
           try {
-            const opusPacket = encodeOpus(event.data);
+            const opusPacket = encodeScreenOpus(event.data);
             const src = new Uint8Array(opusPacket);
             const out = new Uint8Array(1 + src.length);
             out[0] = 1; // streamType: screen audio
@@ -1031,6 +1037,7 @@ export default function useRoom(token) {
       try { screenAudioCtxRef.current.close(); } catch { /* ignore */ }
       screenAudioCtxRef.current = null;
     }
+    try { freeScreenOpus(); } catch { /* ignore */ }
     setIsSharingScreen(false);
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {

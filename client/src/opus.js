@@ -2,7 +2,23 @@ import { createDecoder, createEncoder, Application, Signal } from 'libopus-wasm'
 
 let encoder = null;
 let decoder = null;
+let screenEncoder = null; // separate encoder so screen audio doesn't contaminate voice state
 let initPromise = null;
+
+function _createEncoder() {
+  return createEncoder({
+    channels: 1,
+    sampleRate: 48000,
+    application: Application.Voip,
+    bitrate: 64000,
+    complexity: 10,
+    dtx: false,
+    fec: true,
+    packetLossPercent: 10,
+    signal: Signal.Voice,
+    vbr: false,
+  });
+}
 
 /**
  * Lazily initialize Opus encoder/decoder. Safe to call multiple times —
@@ -13,26 +29,35 @@ export async function initOpus() {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    // Explicit 48kHz to match AudioContext sample rate.
-    // Mono VOIP, CBR 64kbps — Discord-equivalent quality.
-    // FEC + PLC for loss resilience, max complexity for best compression.
-    encoder = await createEncoder({
-      channels: 1,
-      sampleRate: 48000,
-      application: Application.Voip,
-      bitrate: 64000,
-      complexity: 10,
-      dtx: false,
-      fec: true,
-      packetLossPercent: 10,
-      signal: Signal.Voice,
-      vbr: false,
-    });
+    encoder = await _createEncoder();
     decoder = await createDecoder({ channels: 1, sampleRate: 48000 });
     return { encoder, decoder };
   })();
 
   return initPromise;
+}
+
+/**
+ * Initialize a SEPARATE Opus encoder for screen audio.
+ * Sharing the voice encoder with screen audio corrupts the codec's internal
+ * prediction state — voice and system audio have completely different
+ * characteristics, and alternating frames through one encoder destroys
+ * compression quality for both.
+ */
+export async function initScreenOpus() {
+  if (screenEncoder) return screenEncoder;
+  screenEncoder = await _createEncoder();
+  return screenEncoder;
+}
+
+/** Encode screen audio with the dedicated screen encoder. */
+export function encodeScreenOpus(pcm) {
+  return screenEncoder.encodeFloat(pcm);
+}
+
+/** Free screen audio encoder resources. */
+export function freeScreenOpus() {
+  if (screenEncoder) { screenEncoder.free(); screenEncoder = null; }
 }
 
 /**
@@ -68,5 +93,6 @@ export function concealLoss() {
 export function freeOpus() {
   if (encoder) { encoder.free(); encoder = null; }
   if (decoder) { decoder.free(); decoder = null; }
+  if (screenEncoder) { screenEncoder.free(); screenEncoder = null; }
   initPromise = null;
 }
