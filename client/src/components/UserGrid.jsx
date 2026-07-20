@@ -1,6 +1,6 @@
 import UserBadge from './UserBadge';
 
-export default function UserGrid({ participants, onToggleMute, onToggleDeafen, onClickShare }) {
+export default function UserGrid({ participants, onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, onClickShare }) {
   if (participants.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -24,6 +24,9 @@ export default function UserGrid({ participants, onToggleMute, onToggleDeafen, o
             variant="circle"
             onToggleMute={onToggleMute}
             onToggleDeafen={onToggleDeafen}
+            onSetUserVolume={onSetUserVolume}
+            onToggleUserMute={onToggleUserMute}
+            isUserMuted={isUserMuted}
             onClickShare={onClickShare}
           />
         ))}

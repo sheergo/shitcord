@@ -1,3 +1,5 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+
 function toLevel(level) {
   return Math.min(100, Math.round((level || 0) * 2000));
 }
@@ -43,11 +45,43 @@ const ShareIcon = () => (
   </svg>
 );
 
-export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onClickShare }) {
+export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, onClickShare }) {
   const p = participant;
   const color = p.color || '#5865F2';
   const lvl = toLevel(p.audioLevel);
   const isMutedOrDeaf = p.isMuted || p.isDeafened;
+
+  // ── Right-click context menu (per-user voice volume + mute) ──
+  const [contextMenu, setContextMenu] = useState(null);
+  const [ctxVolSlider, setCtxVolSlider] = useState(100);
+  const menuRef = useRef(null);
+
+  const handleContextMenu = useCallback((e) => {
+    if (p.isLocal) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setCtxVolSlider(100); // default slider at 100%
+    setContextMenu({ x: e.clientX, y: e.clientY });
+  }, [p.isLocal]);
+
+  // Close context menu on outside click or Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    function close(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setContextMenu(null);
+      }
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') setContextMenu(null);
+    }
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
 
   // State-based background:
   // - Speaking: user's color at 35% opacity
@@ -126,10 +160,12 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
 
   // ── Circle variant ──
   return (
+    <>
     <div
       className={`relative flex flex-col items-center justify-center ${sizeClass} ${shapeClass} transition-all duration-300 ${p.isSharing ? 'cursor-pointer hover:scale-105' : ''}`}
       style={{ backgroundColor: bgColor, ...ringStyle }}
       onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
+      onContextMenu={handleContextMenu}
     >
       {/* Mute/deafen overlay icon — center of circle */}
       {showOverlay && (
@@ -204,5 +240,52 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
         }`} title={p.connectionQuality} />
       )}
     </div>
+
+    {/* Right-click context menu — per-user voice volume */}
+    {contextMenu && (
+      <div
+        ref={menuRef}
+        className="fixed z-50 bg-gray-800 border border-gray-600 rounded-lg shadow-xl py-2 px-3 min-w-[180px]"
+        style={{ left: Math.min(contextMenu.x, window.innerWidth - 200), top: Math.min(contextMenu.y, window.innerHeight - 180) }}
+      >
+        <p className="text-sm font-semibold text-gray-200 mb-2 truncate">
+          {p.nickname}
+        </p>
+
+        {onToggleUserMute && (
+          <button
+            onClick={() => { onToggleUserMute(p.nickname); }}
+            className={`w-full text-left text-sm px-2 py-1 rounded hover:bg-gray-700 transition-colors mb-2 ${
+              isUserMuted && isUserMuted(p.nickname) ? 'text-red-400' : 'text-gray-300'
+            }`}
+          >
+            {isUserMuted && isUserMuted(p.nickname) ? '🔇' : '🔊'} {' '}
+            {isUserMuted && isUserMuted(p.nickname) ? 'Unmute Voice' : 'Mute Voice'}
+          </button>
+        )}
+
+        {onSetUserVolume && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400">🔊</span>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              value={ctxVolSlider}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setCtxVolSlider(v);
+                onSetUserVolume(p.nickname, v / 100);
+              }}
+              className="flex-1 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+            />
+            <span className="text-xs text-gray-400 w-8 text-right">
+              {ctxVolSlider}%
+            </span>
+          </div>
+        )}
+      </div>
+    )}
+  </>
   );
 }

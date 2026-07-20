@@ -20,7 +20,7 @@ export default function Room({ token, onLeave }) {
   const {
     participants, isMuted, toggleMute, connectionState, connectionError,
     leaveRoom, screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
-    setRemoteVolume, isDeafened, toggleDeafen, toggleUserMute, isUserMuted,
+    setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     setScreenAudioVolume, audioLevels, localMicLevel, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
   } = useRoom(token);
@@ -81,6 +81,10 @@ export default function Room({ token, onLeave }) {
     p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
 
+  const handleSetUserVolume = useCallback((nickname, vol) => {
+    setUserVolume(nickname, vol);
+  }, [setUserVolume]);
+
   const [showStats, setShowStats] = useState(false);
 
   if (connectionState === 'connecting') {
@@ -128,6 +132,9 @@ export default function Room({ token, onLeave }) {
           participants={participantsMerged}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
+          onSetUserVolume={handleSetUserVolume}
+          onToggleUserMute={toggleUserMute}
+          isUserMuted={isUserMuted}
           onToggleShare={handleClickShare}
           screenAudioVolume={screenVol}
           onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
@@ -139,6 +146,9 @@ export default function Room({ token, onLeave }) {
           participants={participantsMerged}
           onToggleMute={handleToggleMute}
           onToggleDeafen={toggleDeafen}
+          onSetUserVolume={handleSetUserVolume}
+          onToggleUserMute={toggleUserMute}
+          isUserMuted={isUserMuted}
           onClickShare={handleClickShare}
         />
       )}

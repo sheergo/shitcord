@@ -951,6 +951,7 @@ export default function useRoom(token) {
       let screenFrameCount = 0;
       let screenDesc = null;
 
+      let screenDroppedFrames = 0;
       screenH264EncoderRef.current = createH264Encoder(videoTrack, (chunk, desc) => {
         // Store description and send as streamType 3 (once + on every keyframe for late joiners)
         if (desc) screenDesc = desc;
@@ -965,18 +966,37 @@ export default function useRoom(token) {
         }
         screenFrameCount++;
 
+        // Backpressure: when the WebSocket send buffer is bloated (>64 KB),
+        // drop non-key video frames so small voice packets don't get stuck
+        // behind large video NAL units (TCP head-of-line blocking).
+        const ws = wsRef.current;
+        const bufferBloated = ws && ws.bufferedAmount > 65536;
+        const isVideoKey = chunk.type === 'key';
+
+        if (bufferBloated && !isVideoKey) {
+          screenDroppedFrames++;
+          if (screenDroppedFrames % 30 === 0) {
+            console.warn(`[screen] backpressure: dropped ${screenDroppedFrames} frames (buffer ${Math.round(ws.bufferedAmount / 1024)} KB)`);
+          }
+          return;
+        }
+        if (!bufferBloated && screenDroppedFrames > 0) {
+          console.info(`[screen] backpressure eased after dropping ${screenDroppedFrames} frames`);
+          screenDroppedFrames = 0;
+        }
+
         statsRef.current.screenPkts++;
         statsRef.current.screenPktsWindow++;
         statsRef.current.screenBytes += chunk.byteLength;
         statsRef.current.screenBytesWindow += chunk.byteLength;
 
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
           const src = new Uint8Array(chunk.byteLength);
           chunk.copyTo(src);
           const out = new Uint8Array(1 + src.length);
           out[0] = 2;
           out.set(src, 1);
-          wsRef.current.send(out.buffer);
+          ws.send(out.buffer);
         }
         screenFrameTs += 33333;
       });
