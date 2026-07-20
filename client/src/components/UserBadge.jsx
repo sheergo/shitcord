@@ -87,9 +87,9 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
   // - Speaking: user's color at 35% opacity
   // - Muted/deafened: red tint
   // - Idle: user's color at 15% opacity
-  const bgAlpha = p.isSpeaking ? '35' : '15';
+  const bgAlpha = p.isSpeaking ? '35' : '40';
   const bgColor = isMutedOrDeaf
-    ? 'rgba(239,68,68,0.30)'
+    ? 'rgba(239,68,68,0.40)'
     : `${color}${bgAlpha}`;
 
   const isCircle = variant === 'circle';
