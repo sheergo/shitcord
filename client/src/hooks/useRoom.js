@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus } from '../opus';
+import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus, initScreenOpusDecoder, decodeScreenOpus, freeScreenOpusDecoder } from '../opus';
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 
@@ -156,12 +156,13 @@ export default function useRoom(token) {
         }
 
         // Screen audio (streamType 1) — skip entirely unless viewing the stream.
-        // Decoding screen audio through the same Opus decoder as voice corrupts
-        // its FEC/PLC state, degrading voice quality even when screen audio isn't played.
+        // Uses a dedicated decoder so screen audio doesn't contaminate the voice
+        // decoder's FEC/PLC state.
         if (streamType === 1) {
           if (!screenAudioEnabledRef.current) return;
           try {
-            const pcm = decodeOpus(opusPacket);
+            initScreenOpusDecoder(); // lazy-init, returns immediately if already done
+            const pcm = decodeScreenOpus(opusPacket);
             playScreenAudio(from, pcm);
           } catch {
             // ignore
@@ -797,6 +798,7 @@ export default function useRoom(token) {
       // Free Opus + RNNoise WASM
       try { freeOpus(); } catch { /* ignore */ }
       try { freeScreenOpus(); } catch { /* ignore */ }
+      try { freeScreenOpusDecoder(); } catch { /* ignore */ }
       try { freeRnnoise(); } catch { /* ignore */ }
 
       // Close WebSocket
@@ -1046,6 +1048,7 @@ export default function useRoom(token) {
       screenAudioCtxRef.current = null;
     }
     try { freeScreenOpus(); } catch { /* ignore */ }
+    try { freeScreenOpusDecoder(); } catch { /* ignore */ }
     setIsSharingScreen(false);
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {

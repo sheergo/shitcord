@@ -3,6 +3,7 @@ import { createDecoder, createEncoder, Application, Signal } from 'libopus-wasm'
 let encoder = null;
 let decoder = null;
 let screenEncoder = null; // separate encoder so screen audio doesn't contaminate voice state
+let screenDecoder = null; // separate decoder so screen audio doesn't contaminate voice state
 let initPromise = null;
 
 function _createEncoder() {
@@ -60,6 +61,23 @@ export function freeScreenOpus() {
   if (screenEncoder) { screenEncoder.free(); screenEncoder = null; }
 }
 
+/** Initialize a separate Opus decoder for screen audio. */
+export async function initScreenOpusDecoder() {
+  if (screenDecoder) return screenDecoder;
+  screenDecoder = await createDecoder({ channels: 1, sampleRate: 48000 });
+  return screenDecoder;
+}
+
+/** Decode screen audio with the dedicated screen decoder. */
+export function decodeScreenOpus(packet) {
+  return screenDecoder.decodeFloat(packet);
+}
+
+/** Free screen audio decoder resources. */
+export function freeScreenOpusDecoder() {
+  if (screenDecoder) { screenDecoder.free(); screenDecoder = null; }
+}
+
 /**
  * Encode a 960-sample Float32 PCM frame into an Opus packet.
  * @param {Float32Array} pcm - 960 samples, mono, [-1, 1]
@@ -94,5 +112,6 @@ export function freeOpus() {
   if (encoder) { encoder.free(); encoder = null; }
   if (decoder) { decoder.free(); decoder = null; }
   if (screenEncoder) { screenEncoder.free(); screenEncoder = null; }
+  if (screenDecoder) { screenDecoder.free(); screenDecoder = null; }
   initPromise = null;
 }
