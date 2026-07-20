@@ -155,27 +155,35 @@ export default function useRoom(token) {
           return;
         }
 
-        // Audio (streamType 0 or 1): track voice stats
+        // Screen audio (streamType 1) — skip entirely unless viewing the stream.
+        // Decoding screen audio through the same Opus decoder as voice corrupts
+        // its FEC/PLC state, degrading voice quality even when screen audio isn't played.
+        if (streamType === 1) {
+          if (!screenAudioEnabledRef.current) return;
+          try {
+            const pcm = decodeOpus(opusPacket);
+            playScreenAudio(from, pcm);
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
+        // Voice audio (streamType 0)
         statsRef.current.voicePkts++;
         statsRef.current.voiceBytes += event.data.byteLength;
         statsRef.current.voiceBytesWindow += event.data.byteLength;
 
         try {
           const pcm = decodeOpus(opusPacket);
-          if (streamType === 1) {
-            playScreenAudio(from, pcm);
-          } else {
-            playAudioBinary(from, pcm);
-          }
+          playAudioBinary(from, pcm);
         } catch {
-          // Decode failed — synthesize concealment frame for mic audio
-          if (streamType !== 1) {
-            try {
-              const concealed = concealLoss();
-              playAudioBinary(from, concealed);
-            } catch {
-              // ignore
-            }
+          // Decode failed — synthesize concealment frame
+          try {
+            const concealed = concealLoss();
+            playAudioBinary(from, concealed);
+          } catch {
+            // ignore
           }
         }
         return;
