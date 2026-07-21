@@ -57,12 +57,9 @@ export default function useRoom(token) {
   const screenRafRef = useRef(null);
   const latestScreenRef = useRef(null);
   const remoteVolumeRef = useRef(1.0);
-  const userVolumeRef = useRef((() => {
-    try {
-      const saved = localStorage.getItem('voxroom_user_volumes');
-      return saved ? JSON.parse(saved) : {};
-    } catch { return {}; }
-  })());
+  const userVolumeRef = useRef({});
+  const joinSoundRef = useRef(null);
+  const leaveSoundRef = useRef(null);
 
   // Compute effective gain for a user, factoring in deafen, per-user mute,
   // per-user volume, and master volume.
@@ -100,6 +97,9 @@ export default function useRoom(token) {
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'join', token }));
     };
+
+    joinSoundRef.current = new Audio('/assets/join_chat.mp3');
+    leaveSoundRef.current = new Audio('/assets/exit_chat.mp3');
 
     ws.onmessage = (event) => {
       if (cancelled) return;
@@ -275,6 +275,11 @@ export default function useRoom(token) {
           }
           participantsRef.current = list;
           setParticipants([...list]);
+
+          // Play join sound for other users (not self)
+          if (msg.nickname !== nicknameRef.current && joinSoundRef.current) {
+            joinSoundRef.current.play().catch(() => {});
+          }
           break;
         }
 
@@ -284,6 +289,11 @@ export default function useRoom(token) {
           );
           participantsRef.current = list;
           setParticipants([...list]);
+
+          // Play leave sound
+          if (leaveSoundRef.current) {
+            leaveSoundRef.current.play().catch(() => {});
+          }
 
           // Clean up audio player for this participant
           if (audioPlayersRef.current[msg.nickname]) {
@@ -850,19 +860,12 @@ export default function useRoom(token) {
     });
   }, []);
 
-  function persistUserVolumes() {
-    try {
-      localStorage.setItem('voxroom_user_volumes', JSON.stringify(userVolumeRef.current));
-    } catch { /* ignore */ }
-  }
-
   const setUserVolume = useCallback((nickname, vol) => {
     if (!userVolumeRef.current[nickname]) {
       userVolumeRef.current[nickname] = { gain: 1.0, muted: false };
     }
     userVolumeRef.current[nickname].gain = vol;
     userVolumeRef.current[nickname].muted = false;
-    persistUserVolumes();
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {
@@ -878,7 +881,6 @@ export default function useRoom(token) {
       userVolumeRef.current[nickname] = { gain: 1.0, muted: false };
     }
     userVolumeRef.current[nickname].muted = !userVolumeRef.current[nickname].muted;
-    persistUserVolumes();
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {
