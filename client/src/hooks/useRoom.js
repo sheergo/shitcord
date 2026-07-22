@@ -278,6 +278,7 @@ export default function useRoom(token) {
 
           // Play join sound for other users (not self)
           if (msg.nickname !== nicknameRef.current && joinSoundRef.current) {
+            joinSoundRef.current.currentTime = 0;
             joinSoundRef.current.play().catch(() => {});
           }
           break;
@@ -292,6 +293,7 @@ export default function useRoom(token) {
 
           // Play leave sound
           if (leaveSoundRef.current) {
+            leaveSoundRef.current.currentTime = 0;
             leaveSoundRef.current.play().catch(() => {});
           }
 
