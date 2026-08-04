@@ -2,6 +2,7 @@ node_modules/
 dist/
 client/dist/
 .env
+.env.local
 .claude/
 ssl/
 livekit/livekit.tar.gz
