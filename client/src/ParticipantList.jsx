@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-export default function ParticipantList({ participants, audioLevels, onSetUserVolume, onToggleUserMute, isUserMuted }) {
+export default function ParticipantList({ participants, audioLevels, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume }) {
   const [contextMenu, setContextMenu] = useState(null); // { x, y, nickname } or null
   const [userVolumes, setUserVolumes] = useState({}); // local slider state
   const menuRef = useRef(null);
@@ -8,8 +8,10 @@ export default function ParticipantList({ participants, audioLevels, onSetUserVo
   const handleContextMenu = useCallback((e, p) => {
     if (p.isLocal) return;
     e.preventDefault();
+    const currentVol = getUserVolume ? getUserVolume(p.nickname) : 100;
+    setUserVolumes((prev) => ({ ...prev, [p.nickname]: currentVol }));
     setContextMenu({ x: e.clientX, y: e.clientY, nickname: p.nickname });
-  }, []);
+  }, [getUserVolume]);
 
   // Close on click outside
   useEffect(() => {

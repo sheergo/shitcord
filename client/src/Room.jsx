@@ -26,7 +26,7 @@ export default function Room({ token, onLeave }) {
     participants, isMuted, toggleMute, connectionState, connectionError,
     leaveRoom, screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
-    setScreenAudioVolume, audioLevels, localMicLevel, voiceStats, screenStats,
+    getUserVolume, setScreenAudioVolume, audioLevels, localMicLevel, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
   } = useRoom(token);
 
@@ -151,6 +151,7 @@ export default function Room({ token, onLeave }) {
           onSetUserVolume={handleSetUserVolume}
           onToggleUserMute={toggleUserMute}
           isUserMuted={isUserMuted}
+          getUserVolume={getUserVolume}
           onToggleShare={handleClickShare}
           screenAudioVolume={screenVol}
           onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
@@ -165,6 +166,7 @@ export default function Room({ token, onLeave }) {
           onSetUserVolume={handleSetUserVolume}
           onToggleUserMute={toggleUserMute}
           isUserMuted={isUserMuted}
+          getUserVolume={getUserVolume}
           onClickShare={handleClickShare}
         />
       )}

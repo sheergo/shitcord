@@ -45,7 +45,7 @@ const ShareIcon = () => (
   </svg>
 );
 
-export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, onClickShare }) {
+export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onClickShare }) {
   const p = participant;
   const color = p.color || '#5865F2';
   const lvl = toLevel(p.audioLevel);
@@ -60,9 +60,10 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
     if (p.isLocal) return;
     e.preventDefault();
     e.stopPropagation();
-    setCtxVolSlider(100); // default slider at 100%
+    const currentVol = getUserVolume ? getUserVolume(p.nickname) : 100;
+    setCtxVolSlider(currentVol);
     setContextMenu({ x: e.clientX, y: e.clientY });
-  }, [p.isLocal]);
+  }, [p.isLocal, p.nickname, getUserVolume]);
 
   // Close context menu on outside click or Escape
   useEffect(() => {

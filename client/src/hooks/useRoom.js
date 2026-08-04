@@ -57,7 +57,14 @@ export default function useRoom(token) {
   const screenRafRef = useRef(null);
   const latestScreenRef = useRef(null);
   const remoteVolumeRef = useRef(1.0);
-  const userVolumeRef = useRef({});
+  const userVolumeRef = useRef(
+    (() => {
+      try {
+        const saved = localStorage.getItem('voxroom_user_volumes');
+        return saved ? JSON.parse(saved) : {};
+      } catch { return {}; }
+    })(),
+  );
   const joinSoundRef = useRef(null);
   const leaveSoundRef = useRef(null);
 
@@ -738,9 +745,24 @@ export default function useRoom(token) {
       }
     }
 
+    // ---- Visibility change handler ----
+    // Browsers (especially mobile) suspend AudioContext when the page
+    // loses focus to save battery. Resume on re-focus so audio doesn't drop.
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        try { audioContextRef.current?.resume(); } catch { /* ignore */ }
+        try { playbackCtxRef.current?.resume(); } catch { /* ignore */ }
+        try { screenAudioCtxRef.current?.resume(); } catch { /* ignore */ }
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     // ---- Cleanup ----
     return () => {
       cancelled = true;
+
+      // Remove visibility handler
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
 
       // Clear speaking timeouts
       Object.values(speakingTimeoutRef.current).forEach((t) =>
@@ -868,6 +890,7 @@ export default function useRoom(token) {
     }
     userVolumeRef.current[nickname].gain = vol;
     userVolumeRef.current[nickname].muted = false;
+    try { localStorage.setItem('voxroom_user_volumes', JSON.stringify(userVolumeRef.current)); } catch { /* ignore */ }
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {
@@ -883,6 +906,7 @@ export default function useRoom(token) {
       userVolumeRef.current[nickname] = { gain: 1.0, muted: false };
     }
     userVolumeRef.current[nickname].muted = !userVolumeRef.current[nickname].muted;
+    try { localStorage.setItem('voxroom_user_volumes', JSON.stringify(userVolumeRef.current)); } catch { /* ignore */ }
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {
@@ -895,6 +919,12 @@ export default function useRoom(token) {
 
   const isUserMuted = useCallback((nickname) => {
     return !!userVolumeRef.current[nickname]?.muted;
+  }, []);
+
+  const getUserVolume = useCallback((nickname) => {
+    const settings = userVolumeRef.current[nickname];
+    if (!settings) return 100; // default 100%
+    return Math.round(settings.gain * 100);
   }, []);
 
   const setScreenAudioVolume = useCallback((vol) => {
@@ -1077,6 +1107,7 @@ export default function useRoom(token) {
     setUserVolume,
     toggleUserMute,
     isUserMuted,
+    getUserVolume,
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
