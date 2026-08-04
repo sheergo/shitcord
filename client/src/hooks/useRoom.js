@@ -745,24 +745,9 @@ export default function useRoom(token) {
       }
     }
 
-    // ---- Visibility change handler ----
-    // Browsers (especially mobile) suspend AudioContext when the page
-    // loses focus to save battery. Resume on re-focus so audio doesn't drop.
-    function handleVisibilityChange() {
-      if (document.visibilityState === 'visible') {
-        try { audioContextRef.current?.resume(); } catch { /* ignore */ }
-        try { playbackCtxRef.current?.resume(); } catch { /* ignore */ }
-        try { screenAudioCtxRef.current?.resume(); } catch { /* ignore */ }
-      }
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
     // ---- Cleanup ----
     return () => {
       cancelled = true;
-
-      // Remove visibility handler
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
 
       // Clear speaking timeouts
       Object.values(speakingTimeoutRef.current).forEach((t) =>
