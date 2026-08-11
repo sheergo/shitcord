@@ -17,7 +17,7 @@ function _createEncoder() {
     fec: true,
     packetLossPercent: 10,
     signal: Signal.Voice,
-    vbr: false,
+    vbr: true,
   });
 }
 

@@ -664,7 +664,7 @@ export default function useRoom(token) {
       // Max lead: how far ahead of the playback clock nextStartTime can get.
       // Half the jitter-buffer window — enough to absorb jitter without
       // letting delay grow unboundedly (the root cause of increasing delay).
-      const maxLead = (MAX_QUEUE * chunkDuration) / 2; // 80ms
+      const maxLead = (MAX_QUEUE * chunkDuration) / 2; // 200ms
 
       let t = Math.max(now, player.nextStartTime || now);
 
@@ -679,7 +679,7 @@ export default function useRoom(token) {
         for (let i = 0; i < excessFrames && player.queue.length > 0; i++) {
           player.queue.shift();
         }
-        t = now + maxLead * 0.5; // reset to half the max lead (40ms)
+        t = now + maxLead * 0.5; // reset to half the max lead (100ms)
       }
 
       while (player.queue.length > 0) {
@@ -694,7 +694,7 @@ export default function useRoom(token) {
       player.nextStartTime = t;
     }
 
-    const MAX_QUEUE = 8; // 160ms jitter buffer
+    const MAX_QUEUE = 20; // 400ms jitter buffer
 
     function playAudioBinary(from, float32) {
       if (cancelled) return;
