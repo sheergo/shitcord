@@ -183,6 +183,12 @@ export default function useRoom(token) {
         statsRef.current.voiceBytes += event.data.byteLength;
         statsRef.current.voiceBytesWindow += event.data.byteLength;
 
+        // Skip decode entirely for inaudible streams (deafened, per-user
+        // mute, or zeroed volume). Their packets still count in stats, but
+        // decoding them wastes main-thread time — the load that tips weaker
+        // machines into crackle with 3+ participants.
+        if (computeUserGain(from) === 0) return;
+
         try {
           const pcm = decodeOpus(opusPacket);
           playAudioBinary(from, pcm);
@@ -694,16 +700,27 @@ export default function useRoom(token) {
         if (capWall > 1) capRatio = capCtxS / capWall;
       }
       const rows = Object.entries(audioPlayersRef.current)
-        .map(([n, p]) => `${n}:q=${p.queue.length},lead=${Math.round((p.nextStartTime - nowS) * 1000)}ms`)
+        .map(([n, p]) => `${n}:q=${p.queue.length},lead=${Math.round((p.nextStartTime - nowS) * 1000)}ms${p.drops ? `,drops=${p.drops}` : ''}`)
         .join(' | ');
       if (rows) console.log(`[DIAG] STATE ${rows}${clockRatio ? ` | playClock=${clockRatio.toFixed(3)}` : ''}${capRatio ? ` capClock=${capRatio.toFixed(3)}` : ''}`);
     }, 2000);
 
-    // ---- Audio playback (shared AudioContext, batch-scheduled) ----
+    // ---- Audio playback (shared AudioContext, paced jitter buffer) ----
     // Lazy-init one shared playback AudioContext for all remote users.
-    // One clock → zero clock-drift between users. All queued buffers are
-    // scheduled in one batch using ctx.currentTime (sample-accurate) —
-    // no setTimeout between chunks eliminates the micro-gap crackle.
+    // One clock → zero clock-drift between users.
+    //
+    // Pacing: a single 10ms pump tops each player's scheduled audio up to
+    // TARGET_LEAD ahead of the playback clock. The queue between packet
+    // arrival and scheduling is the REAL jitter buffer.
+    // The previous eager per-packet scheduling left zero buffered slack —
+    // every main-thread stall or late packet became a click (the 3+ person
+    // crackle) — and its overflow clamp rewound the playhead into already-
+    // scheduled audio = robotic double playback.
+    const CHUNK_DURATION = 960 / 48000; // 20ms per 960-sample frame @48kHz
+    const MAX_QUEUE = 20; // hard cap on queued-but-unscheduled chunks (400ms)
+    const TARGET_LEAD = 0.08; // 80ms scheduled ahead — absorbs jitter + stalls
+    const MAX_LEAD = 0.2; // 200ms latency bound; overflow drops, never rewinds
+
     function getPlaybackCtx() {
       if (!playbackCtxRef.current) {
         playbackCtxRef.current = new AudioContext({ sampleRate: 48000 });
@@ -717,58 +734,60 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = computeUserGain(from);
       gain.connect(ctx.destination);
-      audioPlayersRef.current[from] = { nick: from, gain, queue: [], nextStartTime: 0 }; // TEMP-DIAG: nick for logging
+      audioPlayersRef.current[from] = { nick: from, gain, queue: [], nextStartTime: 0, started: false, drops: 0 };
       return audioPlayersRef.current[from];
     }
 
-    function flushQueue(player) {
+    // Schedule queued chunks for one player up to TARGET_LEAD ahead of now.
+    function pumpPlayer(player) {
       const ctx = getPlaybackCtx();
       const now = ctx.currentTime;
-      const chunkDuration = 960 / 48000; // 20ms
-      // Max lead: how far ahead of the playback clock nextStartTime can get.
-      // Half the jitter-buffer window — enough to absorb jitter without
-      // letting delay grow unboundedly (the root cause of increasing delay).
-      const maxLead = (MAX_QUEUE * chunkDuration) / 2; // 200ms
 
-      let t = Math.max(now, player.nextStartTime || now);
-
-      // TEMP-DIAG: log clamp events + detect overlap with already-scheduled audio
-      const oldEnd = player.nextStartTime || t;
-      if (t > now + maxLead) {
-        const leadMs = (t - now) * 1000;
-        console.warn(`[DIAG] CLAMP ${player.nick}: lead=${leadMs.toFixed(0)}ms queue=${player.queue.length}`);
-        // Clamp lead: if nextStartTime has drifted too far ahead of the
-        // playback clock (capture clock runs slightly faster than playback,
-        // or main-thread stalls caused message bursts), pull it back.
-        // Dropping the time gap trades a tiny audio discontinuity for
-        // bounded, stable latency.
-        // Drop enough queued audio to stay within the buffer window
-        const excessFrames = Math.ceil((t - now - maxLead) / chunkDuration);
-        for (let i = 0; i < excessFrames && player.queue.length > 0; i++) {
-          player.queue.shift();
-        }
-        t = now + maxLead * 0.5; // reset to half the max lead (100ms)
-        // TEMP-DIAG: sources already scheduled are NOT unschedulable — if the
-        // reset lands inside their window, new audio plays on top of old audio.
-        const overlapMs = (oldEnd - t) * 1000;
-        if (overlapMs > 0) {
-          console.warn(`[DIAG] OVERLAP ${player.nick}: new schedule starts ${overlapMs.toFixed(0)}ms INSIDE already-scheduled audio (scheduled until ${(oldEnd * 1000).toFixed(0)}ms) -> double playback`);
-        }
+      // First chunk of a new stream: start it TARGET_LEAD ahead so early
+      // arrivals get buffered instead of playing with zero slack.
+      if (!player.started && player.queue.length > 0) {
+        player.nextStartTime = now + TARGET_LEAD;
+        player.started = true;
       }
 
-      while (player.queue.length > 0) {
+      // Underrun: queue ran dry and the playhead is in the past. Jump it to
+      // now so the next chunk plays immediately (one short silence gap).
+      if (player.queue.length === 0 && player.nextStartTime < now) {
+        player.nextStartTime = now;
+      }
+
+      while (player.queue.length > 0 && player.nextStartTime < now + TARGET_LEAD) {
         const buffer = player.queue.shift();
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(player.gain);
-        source.start(t);
-        t += chunkDuration;
+        source.start(player.nextStartTime);
+        player.nextStartTime += CHUNK_DURATION;
       }
 
-      player.nextStartTime = t;
+      // Latency overflow (sender clock faster than ours, or a packet burst):
+      // drop the OLDEST queued chunk instead of rewinding the playhead.
+      // Rewinding made new audio play on top of already-scheduled audio.
+      if (player.nextStartTime > now + MAX_LEAD && player.queue.length > 0) {
+        player.queue.shift();
+        player.drops++;
+        // Throttled: only log every 50th drop — overflow can persist for a while.
+        if (player.drops % 50 === 0) {
+          console.warn(`[DIAG] DROP ${player.nick}: lead=${Math.round((player.nextStartTime - now) * 1000)}ms > ${MAX_LEAD * 1000}ms, dropped oldest queued chunk (total ${player.drops})`);
+        }
+      }
     }
 
-    const MAX_QUEUE = 20; // 400ms jitter buffer
+    function pumpPlayers() {
+      for (const nick of Object.keys(audioPlayersRef.current)) {
+        pumpPlayer(audioPlayersRef.current[nick]);
+      }
+      for (const nick of Object.keys(screenAudioPlayersRef.current)) {
+        pumpPlayer(screenAudioPlayersRef.current[nick]);
+      }
+    }
+
+    const pumpInterval = setInterval(pumpPlayers, 10);
 
     function playAudioBinary(from, float32) {
       if (cancelled) return;
@@ -783,7 +802,8 @@ export default function useRoom(token) {
 
         while (player.queue.length >= MAX_QUEUE) player.queue.shift();
         player.queue.push(buffer);
-        flushQueue(player);
+        // Paced by pumpPlayers — scheduling here per-packet was the crackle
+        // root cause (zero buffered slack under main-thread contention).
       } catch {
         // Silently fail
       }
@@ -796,7 +816,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = screenAudioVolumeRef.current;
       gain.connect(ctx.destination);
-      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0 }; // TEMP-DIAG: nick for logging
+      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0, started: false, drops: 0 }; // TEMP-DIAG: nick for logging
       return screenAudioPlayersRef.current[from];
     }
 
@@ -813,7 +833,7 @@ export default function useRoom(token) {
 
         while (player.queue.length >= MAX_QUEUE) player.queue.shift();
         player.queue.push(buffer);
-        flushQueue(player);
+        // Paced by pumpPlayers (same shared pump as voice).
       } catch {
         // Silently fail
       }
@@ -835,6 +855,7 @@ export default function useRoom(token) {
       // TEMP-DIAG cleanup
       if (diagLagInterval) clearInterval(diagLagInterval);
       if (diagStateInterval) clearInterval(diagStateInterval);
+      if (pumpInterval) clearInterval(pumpInterval);
 
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);
