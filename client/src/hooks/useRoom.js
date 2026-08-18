@@ -31,6 +31,7 @@ export default function useRoom(token) {
   const audioContextRef = useRef(null);
   const localStreamRef = useRef(null);
   const processorRef = useRef(null);
+  const micGraphRef = useRef(null); // { source, compressor, analyser } — rebuilt if the mic dies in background
   const screenIntervalRef = useRef(null);
   const screenVideoRef = useRef(null);
   const screenCanvasRef = useRef(null);
@@ -559,6 +560,8 @@ export default function useRoom(token) {
         silentGain.connect(audioCtx.destination);
         source.connect(analyser);
 
+        micGraphRef.current = { source, compressor, analyser };
+
         // Helper: prefix an Opus packet with streamType byte and send.
         // Server prepends [nickLen LE][nickname] and broadcasts to peers.
         // streamType: 0 = mic, 1 = screen audio.
@@ -889,6 +892,97 @@ export default function useRoom(token) {
       }
     }
 
+    // ---- Mobile background survival ----
+    // Screen Wake Lock: keep the screen on during calls so the phone
+    // doesn't auto-sleep into the background (which kills audio).
+    let wakeLock = null;
+    const acquireWakeLock = () => {
+      if (document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          wakeLock = lock;
+          // Screen may unlock for OS reasons — re-acquire while visible.
+          lock.addEventListener('release', () => {
+            wakeLock = null;
+            acquireWakeLock();
+          });
+        })
+        .catch(() => { /* unsupported or denied — ignore */ });
+    };
+
+    // Declare the call as active media: Android keeps remote-audio
+    // playback alive in the background and shows lock-screen controls.
+    try {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: 'Shitcord call',
+          artist: 'Voice chat',
+          album: `${participantsRef.current.length} online`,
+        });
+      }
+    } catch { /* ignore */ }
+
+    // Mobile browsers suspend AudioContexts and kill the mic track when
+    // the tab is hidden. Recover everything when the user comes back.
+    async function recoverAfterBackground() {
+      // 1. Resume any suspended audio contexts (capture, playback, screen)
+      const ctxs = [audioContextRef.current, playbackCtxRef.current, screenAudioCtxRef.current];
+      for (const ctx of ctxs) {
+        if (ctx && ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch { /* ignore */ }
+        }
+      }
+
+      // 2. Mic: backgrounded mobile browsers end (or mute) the capture
+      // track. Re-request it and rewire the graph.
+      const stream = localStreamRef.current;
+      if (stream) {
+        const dead = stream.getAudioTracks().some((t) => t.readyState === 'ended' || t.muted);
+        if (dead) {
+          try {
+            const newStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                sampleRate: 48000,
+                channelCount: 1,
+                noiseSuppression: true,
+                echoCancellation: true,
+              },
+            });
+            if (cancelled) { newStream.getTracks().forEach((t) => t.stop()); return; }
+            stream.getTracks().forEach((t) => t.stop());
+            localStreamRef.current = newStream;
+            const graph = micGraphRef.current;
+            const ctx = audioContextRef.current;
+            if (graph && ctx) {
+              const newSource = ctx.createMediaStreamSource(newStream);
+              graph.source.disconnect();
+              graph.source = newSource;
+              newSource.connect(graph.compressor);
+              newSource.connect(graph.analyser);
+            }
+          } catch {
+            // Permission lost or device busy — mic stays off until rejoin.
+          }
+        }
+      }
+
+      // 3. If the WebSocket died while hidden, surface the disconnected
+      // state so the user can rejoin (onclose may have already done it).
+      if (ws.readyState === WebSocket.CLOSED && !cancelled) {
+        setConnectionState('disconnected');
+      }
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        acquireWakeLock();
+        recoverAfterBackground();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    acquireWakeLock();
+
     // ---- Cleanup ----
     return () => {
       cancelled = true;
@@ -977,6 +1071,17 @@ export default function useRoom(token) {
       ) {
         ws.close();
       }
+
+      // Mobile background-survival teardown
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (wakeLock) {
+        try { wakeLock.release(); } catch { /* ignore */ }
+        wakeLock = null;
+      }
+      try {
+        if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+      } catch { /* ignore */ }
+      micGraphRef.current = null;
     };
   }, [token]);
 

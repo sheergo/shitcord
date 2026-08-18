@@ -1,4 +1,4 @@
-import { useCallback, useState, useRef, useMemo } from 'react';
+import { useCallback, useState, useRef, useMemo, useEffect } from 'react';
 import useRoom from './hooks/useRoom';
 import UserGrid from './components/UserGrid';
 import ScreenView from './components/ScreenView';
@@ -103,6 +103,20 @@ export default function Room({ token, onLeave }) {
 
   const [showStats, setShowStats] = useState(false);
 
+  // One-time warning: mobile browsers pause calls when the tab is hidden.
+  const [showBgWarning, setShowBgWarning] = useState(false);
+  const bgWarnedRef = useRef(false);
+  useEffect(() => {
+    function onVis() {
+      if (document.visibilityState === 'hidden' && !bgWarnedRef.current) {
+        bgWarnedRef.current = true;
+        setShowBgWarning(true);
+      }
+    }
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
   if (connectionState === 'connecting') {
     return (
       <div className="flex items-center justify-center h-full bg-ink p-4">
@@ -128,8 +142,40 @@ export default function Room({ token, onLeave }) {
     );
   }
 
+  if (connectionState === 'disconnected') {
+    return (
+      <div className="flex items-center justify-center h-full bg-ink p-4">
+        <div className="text-center max-w-sm bg-ink2 border-4 border-blaze shadow-brut p-8">
+          <p className="font-display text-lg text-blaze mb-2">CALL INTERRUPTED</p>
+          <p className="text-paper/60 text-sm mb-6">
+            The connection dropped — likely because this tab was in the background.
+            Mobile browsers pause calls while hidden; keep this tab open during calls.
+          </p>
+          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
+            Rejoin room
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full bg-ink">
+      {showBgWarning && (
+        <div className="flex items-center justify-between gap-3 bg-blaze text-ink border-b-4 border-line px-4 py-2">
+          <p className="text-xs sm:text-sm font-bold uppercase tracking-wide leading-snug">
+            ⚠️ Mobile browsers pause your mic &amp; audio when this app is in the
+            background — keep this tab open. The screen stays awake during calls.
+          </p>
+          <button
+            onClick={() => setShowBgWarning(false)}
+            className="shrink-0 w-9 h-9 flex items-center justify-center bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       <div className="flex items-center justify-between px-4 py-3 bg-ink2 border-b-4 border-line">
         <div className="flex items-center gap-3">
           <span className="font-display text-lg sm:text-xl text-paper">💩 SHITCORD</span>
