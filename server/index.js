@@ -13,6 +13,10 @@ const {
 
 const app = express();
 app.use(express.json());
+// Behind nginx every request arrives with req.ip=127.0.0.1; trusting the
+// loopback proxy lets X-Forwarded-For (set in nginx.conf) restore real IPs
+// so the rate limiter stays per-IP instead of one global bucket.
+app.set('trust proxy', 'loopback');
 
 const db = openDb(process.env.DB_PATH || path.join(__dirname, 'data.sqlite'));
 app._db = db; // exposed for tests

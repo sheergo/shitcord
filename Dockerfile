@@ -1,16 +1,22 @@
-FROM alpine:3.20
+FROM alpine:3.21
 
 RUN apk add --no-cache \
     nginx \
     nodejs \
     npm \
     supervisor \
-    curl
+    curl \
+    python3 \
+    make \
+    g++
 
 # Auth server
 COPY server/ /app/server/
 WORKDIR /app/server
 RUN npm install --production
+
+# SQLite lives under the mounted ./data volume
+ENV DB_PATH=/app/server/data/data.sqlite
 
 # Pre-built client (CI builds this, not Docker)
 COPY client/dist/ /usr/share/nginx/html/
