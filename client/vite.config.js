@@ -11,6 +11,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:3001',
+      // TEMP-DIAG: proxy WebSocket to local signaling server for 3-tab repro
+      '/ws': { target: 'ws://localhost:3001', ws: true },
     },
   },
 });

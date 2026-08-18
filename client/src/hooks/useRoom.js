@@ -93,6 +93,7 @@ export default function useRoom(token) {
 
   useEffect(() => {
     let cancelled = false;
+    let diagDecodeErrs = 0; // TEMP-DIAG: decode error counter
 
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -185,7 +186,12 @@ export default function useRoom(token) {
         try {
           const pcm = decodeOpus(opusPacket);
           playAudioBinary(from, pcm);
-        } catch {
+        } catch (err) {
+          // TEMP-DIAG: log decode failures (throttled)
+          diagDecodeErrs++;
+          if (diagDecodeErrs <= 10 || diagDecodeErrs % 100 === 0) {
+            console.warn(`[DIAG] DECODE-ERR #${diagDecodeErrs} from=${from}: ${err && err.message ? err.message : err}`);
+          }
           // Decode failed — synthesize concealment frame
           try {
             const concealed = concealLoss();
@@ -558,7 +564,26 @@ export default function useRoom(token) {
 
         // The worklet posts full 960-sample Float32Array frames.
         // Encode each into an Opus packet and send via WebSocket.
+        // TEMP-DIAG: log stalls between worklet posts (sender-side burstiness)
+        // Throttled to 1 log/s — console spam in devtools is itself a load.
+        let diagLastPost = performance.now();
+        let diagGapCount = 0;
+        let diagGapMax = 0;
+        let diagGapLogAt = 0;
         workletNode.port.onmessage = (event) => {
+          const nowTs = performance.now();
+          const gap = nowTs - diagLastPost;
+          diagLastPost = nowTs;
+          if (gap > 25) {
+            diagGapCount++;
+            if (gap > diagGapMax) diagGapMax = gap;
+            if (nowTs - diagGapLogAt > 1000) {
+              console.warn(`[DIAG] CAPTURE-GAP x${diagGapCount} in 1s (max ${diagGapMax.toFixed(0)}ms; avg post interval ${(1000 / Math.max(diagGapCount, 1)).toFixed(0)}ms when stalled)`);
+              diagGapCount = 0;
+              diagGapMax = 0;
+              diagGapLogAt = nowTs;
+            }
+          }
           if (cancelled) return;
           if (isMutedRef.current || isDeafenedRef.current) return;
 
@@ -635,6 +660,45 @@ export default function useRoom(token) {
       }
     }, 5000);
 
+    // TEMP-DIAG: main-thread responsiveness + per-player queue state
+    let diagClockStart = null;
+    let diagCapStart = null;
+    let diagLastTick = performance.now();
+    const diagLagInterval = setInterval(() => {
+      const nowTs = performance.now();
+      const lag = nowTs - diagLastTick - 200;
+      if (lag > 25) console.warn(`[DIAG] LOOP-LAG ${lag.toFixed(0)}ms (main thread blocked)`);
+      diagLastTick = nowTs;
+    }, 200);
+
+    const diagStateInterval = setInterval(() => {
+      const ctx = playbackCtxRef.current;
+      if (!ctx) return;
+      const nowS = ctx.currentTime;
+      // TEMP-DIAG: audio clock vs wall clock. Ratio < 1 = audio clock running slow.
+      if (!diagClockStart) {
+        diagClockStart = { wall: performance.now(), ctx: nowS };
+      }
+      const wallElapsedS = (performance.now() - diagClockStart.wall) / 1000;
+      const ctxElapsedS = nowS - diagClockStart.ctx;
+      const clockRatio = wallElapsedS > 1 ? ctxElapsedS / wallElapsedS : null;
+      // TEMP-DIAG: capture context clock ratio too (worklet runs on this clock)
+      const capCtx = audioContextRef.current;
+      let capRatio = null;
+      if (capCtx && capCtx.state === 'running') {
+        if (!diagCapStart) {
+          diagCapStart = { wall: performance.now(), ctx: capCtx.currentTime };
+        }
+        const capWall = (performance.now() - diagCapStart.wall) / 1000;
+        const capCtxS = capCtx.currentTime - diagCapStart.ctx;
+        if (capWall > 1) capRatio = capCtxS / capWall;
+      }
+      const rows = Object.entries(audioPlayersRef.current)
+        .map(([n, p]) => `${n}:q=${p.queue.length},lead=${Math.round((p.nextStartTime - nowS) * 1000)}ms`)
+        .join(' | ');
+      if (rows) console.log(`[DIAG] STATE ${rows}${clockRatio ? ` | playClock=${clockRatio.toFixed(3)}` : ''}${capRatio ? ` capClock=${capRatio.toFixed(3)}` : ''}`);
+    }, 2000);
+
     // ---- Audio playback (shared AudioContext, batch-scheduled) ----
     // Lazy-init one shared playback AudioContext for all remote users.
     // One clock → zero clock-drift between users. All queued buffers are
@@ -653,7 +717,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = computeUserGain(from);
       gain.connect(ctx.destination);
-      audioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0 };
+      audioPlayersRef.current[from] = { nick: from, gain, queue: [], nextStartTime: 0 }; // TEMP-DIAG: nick for logging
       return audioPlayersRef.current[from];
     }
 
@@ -668,18 +732,28 @@ export default function useRoom(token) {
 
       let t = Math.max(now, player.nextStartTime || now);
 
-      // Clamp lead: if nextStartTime has drifted too far ahead of the
-      // playback clock (capture clock runs slightly faster than playback,
-      // or main-thread stalls caused message bursts), pull it back.
-      // Dropping the time gap trades a tiny audio discontinuity for
-      // bounded, stable latency.
+      // TEMP-DIAG: log clamp events + detect overlap with already-scheduled audio
+      const oldEnd = player.nextStartTime || t;
       if (t > now + maxLead) {
+        const leadMs = (t - now) * 1000;
+        console.warn(`[DIAG] CLAMP ${player.nick}: lead=${leadMs.toFixed(0)}ms queue=${player.queue.length}`);
+        // Clamp lead: if nextStartTime has drifted too far ahead of the
+        // playback clock (capture clock runs slightly faster than playback,
+        // or main-thread stalls caused message bursts), pull it back.
+        // Dropping the time gap trades a tiny audio discontinuity for
+        // bounded, stable latency.
         // Drop enough queued audio to stay within the buffer window
         const excessFrames = Math.ceil((t - now - maxLead) / chunkDuration);
         for (let i = 0; i < excessFrames && player.queue.length > 0; i++) {
           player.queue.shift();
         }
         t = now + maxLead * 0.5; // reset to half the max lead (100ms)
+        // TEMP-DIAG: sources already scheduled are NOT unschedulable — if the
+        // reset lands inside their window, new audio plays on top of old audio.
+        const overlapMs = (oldEnd - t) * 1000;
+        if (overlapMs > 0) {
+          console.warn(`[DIAG] OVERLAP ${player.nick}: new schedule starts ${overlapMs.toFixed(0)}ms INSIDE already-scheduled audio (scheduled until ${(oldEnd * 1000).toFixed(0)}ms) -> double playback`);
+        }
       }
 
       while (player.queue.length > 0) {
@@ -722,7 +796,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = screenAudioVolumeRef.current;
       gain.connect(ctx.destination);
-      screenAudioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0 };
+      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0 }; // TEMP-DIAG: nick for logging
       return screenAudioPlayersRef.current[from];
     }
 
@@ -757,6 +831,10 @@ export default function useRoom(token) {
 
       // Stop ping interval
       if (pingInterval) clearInterval(pingInterval);
+
+      // TEMP-DIAG cleanup
+      if (diagLagInterval) clearInterval(diagLagInterval);
+      if (diagStateInterval) clearInterval(diagStateInterval);
 
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);
