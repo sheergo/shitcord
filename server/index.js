@@ -1,34 +1,137 @@
 const express = require('express');
-const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const path = require('path');
 const { WebSocketServer } = require('ws');
+const {
+  openDb, createUser, findUserByNickname, findUserById, deleteUser, listUsers,
+  createInvite, consumeInvite, listInvites, revokeInvite,
+} = require('./db');
+const {
+  hashPassword, verifyPassword, signUserToken, signAdminToken,
+  verifyToken, createRateLimiter,
+} = require('./auth');
 
 const app = express();
 app.use(express.json());
 
-const SHARED_PASSWORD = process.env.LIVEKIT_SHARED_PASSWORD;
+const db = openDb(process.env.DB_PATH || path.join(__dirname, 'data.sqlite'));
+app._db = db; // exposed for tests
 
-// POST /api/join — validate password, issue simple JWT
-app.post('/api/join', (req, res) => {
-  const { password, nickname } = req.body;
+// RATE_LIMIT_MAX is an escape hatch so the test suite (one IP) can disable limits.
+const loginLimiter = createRateLimiter(Number(process.env.RATE_LIMIT_MAX) || 5, 5 * 60_000);
+const adminLimiter = createRateLimiter(Number(process.env.RATE_LIMIT_MAX) || 5, 15 * 60_000);
 
-  if (!password || typeof password !== 'string') {
+function limiterGuard(limiter, key, res) {
+  const { ok, retryAfterMs } = limiter.check(key);
+  if (!ok) {
+    res.status(429).json({ error: 'too many attempts — wait a few minutes or ask the admin for help', retryAfterMs });
+    return true; // blocked
+  }
+  return false;
+}
+
+function validNickname(nickname) {
+  const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
+  return trimmed.length >= 1 && trimmed.length <= 24 ? trimmed : null;
+}
+
+// POST /api/register — one-time invite code → account + login token
+app.post('/api/register', async (req, res) => {
+  const { code, nickname, password } = req.body || {};
+
+  if (typeof code !== 'string' || !code) {
+    return res.status(400).json({ error: 'invite code is required' });
+  }
+  const nick = validNickname(nickname);
+  if (!nick) return res.status(400).json({ error: 'nickname must be 1-24 characters' });
+  if (typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({ error: 'password must be at least 8 characters' });
+  }
+  if (limiterGuard(loginLimiter, req.ip, res)) return;
+
+  if (!consumeInvite(db, code)) {
+    return res.status(401).json({ error: 'invalid invite code' });
+  }
+  if (findUserByNickname(db, nick)) {
+    return res.status(409).json({ error: 'nickname taken' });
+  }
+
+  const passwordHash = await hashPassword(password);
+  const { id } = createUser(db, { nickname: nick, passwordHash });
+  res.json({ token: signUserToken({ uid: id, nickname: nick }) });
+});
+
+// POST /api/login — nickname + password → token
+app.post('/api/login', async (req, res) => {
+  const { nickname, password } = req.body || {};
+  const nick = validNickname(nickname);
+  if (!nick || typeof password !== 'string' || !password) {
+    return res.status(400).json({ error: 'nickname and password are required' });
+  }
+  if (limiterGuard(loginLimiter, req.ip, res)) return;
+
+  const user = findUserByNickname(db, nick);
+  const ok = user && (await verifyPassword(user.password_hash, password));
+  if (!ok) {
+    return res.status(401).json({ error: 'wrong nickname or password' });
+  }
+  res.json({ token: signUserToken({ uid: user.id, nickname: user.nickname }) });
+});
+
+// ---- Admin ----
+function requireAdmin(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  const payload = token ? verifyToken(token) : null;
+  if (!payload || payload.role !== 'admin') {
+    return res.status(401).json({ error: 'admin auth required' });
+  }
+  req.admin = payload;
+  next();
+}
+
+app.post('/api/admin/login', (req, res) => {
+  const { password } = req.body || {};
+  if (typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'password is required' });
   }
-  if (!nickname || typeof nickname !== 'string' || nickname.trim().length === 0) {
-    return res.status(400).json({ error: 'nickname is required' });
+  if (limiterGuard(adminLimiter, req.ip, res)) return;
+  if (password !== process.env.ADMIN_PASSWORD) {
+    return res.status(401).json({ error: 'wrong admin password' });
   }
+  res.json({ token: signAdminToken() });
+});
 
-  if (password !== SHARED_PASSWORD) {
-    return res.status(401).json({ error: 'wrong password' });
+app.get('/api/admin/invites', requireAdmin, (_req, res) => {
+  res.json({ invites: listInvites(db) });
+});
+
+app.post('/api/admin/invites', requireAdmin, (req, res) => {
+  const code = crypto.randomBytes(9).toString('base64url');
+  createInvite(db, code);
+  const origin = process.env.APP_ORIGIN || `https://${req.get('host')}`;
+  res.json({ code, link: `${origin}/?invite=${code}` });
+});
+
+app.delete('/api/admin/invites/:code', requireAdmin, (req, res) => {
+  revokeInvite(db, req.params.code);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/users', requireAdmin, (_req, res) => {
+  res.json({ users: listUsers(db) });
+});
+
+// Delete a user; also kick their live connections (the "forgot password" flow).
+app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
+  const deleted = deleteUser(db, Number(req.params.id));
+  if (!deleted) return res.status(404).json({ error: 'user not found' });
+  for (const [ws, p] of participants) {
+    if (p.nickname === deleted.nickname && ws.readyState === 1) {
+      ws.close();
+    }
   }
-
-  const token = jwt.sign(
-    { nickname: nickname.trim(), room: 'lobby' },
-    SHARED_PASSWORD,
-    { expiresIn: '24h' }
-  );
-
-  res.json({ token });
+  res.json({ ok: true, nickname: deleted.nickname });
 });
 
 // GET /api/health — Docker healthcheck
@@ -103,7 +206,10 @@ function createServer(port) {
           }
 
           try {
-            const payload = jwt.verify(msg.token, SHARED_PASSWORD);
+            const payload = verifyToken(msg.token);
+            if (!payload || !payload.uid || !findUserById(db, payload.uid)) {
+              throw new Error('invalid or deleted user');
+            }
             nickname = payload.nickname;
           } catch {
             ws.send(JSON.stringify({ type: 'error', message: 'invalid token' }));
