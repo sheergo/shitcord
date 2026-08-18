@@ -6,3 +6,5 @@ client/dist/
 .claude/
 ssl/
 livekit/livekit.tar.gz
+data/
+server/data.sqlite
