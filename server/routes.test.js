@@ -4,7 +4,7 @@ process.env.DB_PATH = ':memory:';
 process.env.RATE_LIMIT_MAX = '1000'; // the suite hits the API many times from one IP
 
 const request = require('supertest');
-const { createInvite } = require('./db');
+const { createInvite, listInvites } = require('./db');
 
 const app = require('./index.js'); // sets app._db at require time
 
@@ -78,6 +78,24 @@ describe('POST /api/register', () => {
         .send({ code: newInvite(), nickname: 'racer', password: 'hunter22' }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
+  });
+
+  it("concurrent same-nickname registration doesn't burn the loser's invite", async () => {
+    const codeA = newInvite();
+    const codeB = newInvite();
+    const [a, b] = await Promise.all([
+      request(app)
+        .post('/api/register')
+        .send({ code: codeA, nickname: 'racer2', password: 'hunter22' }),
+      request(app)
+        .post('/api/register')
+        .send({ code: codeB, nickname: 'racer2', password: 'hunter22' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    // The winner's code is consumed; the loser's must be restored by the
+    // transaction rollback — exactly one of the two remains.
+    const remaining = listInvites(app._db).map((i) => i.code);
+    expect(remaining.filter((c) => c === codeA || c === codeB)).toHaveLength(1);
   });
 });
 

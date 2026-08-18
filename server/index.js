@@ -53,19 +53,28 @@ app.post('/api/register', async (req, res) => {
   }
   if (limiterGuard(loginLimiter, req.ip, res)) return;
 
-  // Check the nickname before consuming the invite so a taken nickname
-  // doesn't burn an invite code.
+  // Check the nickname before doing any work so a taken nickname doesn't
+  // burn an invite code.
   if (findUserByNickname(db, nick)) {
     return res.status(409).json({ error: 'nickname taken' });
   }
-  if (!consumeInvite(db, code)) {
-    return res.status(401).json({ error: 'invalid invite code' });
-  }
 
   const passwordHash = await hashPassword(password);
+
   let id;
   try {
-    ({ id } = createUser(db, { nickname: nick, passwordHash }));
+    // Consume the invite and create the account in one transaction: if the
+    // INSERT fails (concurrent same-nickname race hits the UNIQUE constraint),
+    // better-sqlite3 rolls the transaction back and the invite code is
+    // restored — codes are consumed only when an account actually exists.
+    const created = db.transaction(() => {
+      if (!consumeInvite(db, code)) return null;
+      return createUser(db, { nickname: nick, passwordHash });
+    })();
+    if (!created) {
+      return res.status(401).json({ error: 'invalid invite code' });
+    }
+    id = created.id;
   } catch (err) {
     // Concurrent same-nickname registrations both pass the pre-check; the
     // second INSERT hits the nickname UNIQUE constraint here. Never let the
