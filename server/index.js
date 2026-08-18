@@ -49,15 +49,29 @@ app.post('/api/register', async (req, res) => {
   }
   if (limiterGuard(loginLimiter, req.ip, res)) return;
 
-  if (!consumeInvite(db, code)) {
-    return res.status(401).json({ error: 'invalid invite code' });
-  }
+  // Check the nickname before consuming the invite so a taken nickname
+  // doesn't burn an invite code.
   if (findUserByNickname(db, nick)) {
     return res.status(409).json({ error: 'nickname taken' });
   }
+  if (!consumeInvite(db, code)) {
+    return res.status(401).json({ error: 'invalid invite code' });
+  }
 
   const passwordHash = await hashPassword(password);
-  const { id } = createUser(db, { nickname: nick, passwordHash });
+  let id;
+  try {
+    ({ id } = createUser(db, { nickname: nick, passwordHash }));
+  } catch (err) {
+    // Concurrent same-nickname registrations both pass the pre-check; the
+    // second INSERT hits the nickname UNIQUE constraint here. Never let the
+    // rejection escape an async handler — that crashes the process.
+    if (!err || err.code !== 'SQLITE_CONSTRAINT_UNIQUE') {
+      console.error('register: createUser failed', err);
+      return res.status(500).json({ error: 'server error' });
+    }
+    return res.status(409).json({ error: 'nickname taken' });
+  }
   res.json({ token: signUserToken({ uid: id, nickname: nick }) });
 });
 

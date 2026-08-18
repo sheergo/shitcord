@@ -67,6 +67,18 @@ describe('POST /api/register', () => {
       .expect(400);
     expect(res.body.error).toMatch(/8/);
   });
+
+  it('concurrent same-nickname registration yields one 200 and one 409', async () => {
+    const [a, b] = await Promise.all([
+      request(app)
+        .post('/api/register')
+        .send({ code: newInvite(), nickname: 'racer', password: 'hunter22' }),
+      request(app)
+        .post('/api/register')
+        .send({ code: newInvite(), nickname: 'racer', password: 'hunter22' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+  });
 });
 
 describe('POST /api/login', () => {
