@@ -54,7 +54,7 @@ Endpoints:
 |---|---|---|---|
 | POST | `/api/register` | `{ code, nickname, password }` | Consumes code, creates user, returns `{ token }` (same shape as today's `/api/join`) |
 | POST | `/api/login` | `{ nickname, password }` | `{ token }` |
-| POST | `/api/admin/login` | `{ password }` | `{ adminToken }` if it matches `ADMIN_PASSWORD` |
+| POST | `/api/admin/login` | `{ password }` | `{ token }` if it matches `ADMIN_PASSWORD` |
 | GET | `/api/admin/invites` | — (admin auth) | Outstanding codes + created_at |
 | POST | `/api/admin/invites` | — (admin auth) | `{ code, link }` |
 | DELETE | `/api/admin/invites/:code` | — (admin auth) | Revoke |
