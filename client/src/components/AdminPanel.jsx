@@ -13,11 +13,12 @@ export default function AdminPanel({ onBack }) {
 
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` };
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (token = adminToken) => {
+    const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
     try {
       const [invRes, usrRes] = await Promise.all([
-        fetch('/api/admin/invites', { headers }),
-        fetch('/api/admin/users', { headers }),
+        fetch('/api/admin/invites', { headers: auth }),
+        fetch('/api/admin/users', { headers: auth }),
       ]);
       if (invRes.status === 401 || usrRes.status === 401) {
         setAdminToken('');
@@ -47,6 +48,7 @@ export default function AdminPanel({ onBack }) {
       }
       setAdminToken(data.token);
       setPassword('');
+      await refresh(data.token);
     } catch {
       setError('Connection failed');
     } finally {
