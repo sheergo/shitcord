@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+const btnBase = 'w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2';
+
 export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, onToggleMute, onToggleDeafen, onShareScreen, onLeave, onVolumeChange }) {
   const [volOpen, setVolOpen] = useState(false);
   const [volume, setVolume] = useState(100);
@@ -10,15 +12,11 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, on
   }
 
   return (
-    <div className="flex items-center justify-center gap-6 py-3 px-4 bg-gray-900 border-t border-gray-800">
+    <div className="flex items-center justify-center gap-2 sm:gap-4 py-3 px-3 bg-ink2 border-t-4 border-line">
       {/* Screen share */}
       <button
         onClick={onShareScreen}
-        className={`p-2.5 rounded-xl transition-colors ${
-          isSharing
-            ? 'bg-green-700 hover:bg-green-600 text-white'
-            : 'bg-gray-800 hover:bg-gray-700 text-gray-300'
-        }`}
+        className={`${btnBase} ${isSharing ? 'bg-electric text-paper' : 'bg-ink text-paper/70 hover:text-paper'}`}
         title={isSharing ? 'Stop Sharing' : 'Share Screen'}
       >
         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -28,12 +26,12 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, on
 
       {/* Mic level indicator */}
       <div className="flex flex-col items-center" title={`Mic level: ${micLevel || 0}`}>
-        <div className="w-12 h-1.5 bg-gray-800 rounded-full overflow-hidden">
+        <div className="w-12 h-2 bg-ink border border-line">
           <div
-            className="h-full rounded-full transition-all duration-150"
+            className="h-full transition-all duration-150"
             style={{
               width: `${Math.min(100, micLevel || 0)}%`,
-              backgroundColor: (micLevel || 0) < 20 ? '#22c55e' : (micLevel || 0) < 60 ? '#eab308' : '#ef4444',
+              backgroundColor: (micLevel || 0) < 20 ? '#2E5BFF' : (micLevel || 0) < 60 ? '#FF6B35' : '#FF3B30',
             }}
           />
         </div>
@@ -43,7 +41,7 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, on
       <div className="relative">
         <button
           onClick={() => setVolOpen(!volOpen)}
-          className="p-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
+          className={`${btnBase} bg-ink text-paper/70 hover:text-paper`}
           title="Master Voice Volume"
         >
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -51,14 +49,14 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, on
           </svg>
         </button>
         {volOpen && (
-          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 p-2 bg-gray-800 border border-gray-700 rounded-lg shadow-xl">
+          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 p-3 bg-ink2 border-2 border-line shadow-brut">
             <input
               type="range"
               min="0"
               max="100"
               value={volume}
               onChange={(e) => handleVolumeChange(Number(e.target.value))}
-              className="w-24 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+              className="w-24 h-1 bg-ink cursor-pointer accent-blaze"
               orient="vertical"
             />
           </div>
@@ -68,7 +66,7 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, micLevel, on
       {/* Leave */}
       <button
         onClick={onLeave}
-        className="p-2.5 rounded-xl bg-gray-800 hover:bg-red-600 text-gray-300 hover:text-white transition-colors"
+        className={`${btnBase} bg-ink text-paper/70 hover:bg-danger hover:text-paper hover:border-danger`}
         title="Leave Room"
       >
         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

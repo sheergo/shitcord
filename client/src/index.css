@@ -2,20 +2,53 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Dark scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
+/* Self-hosted fonts */
+@font-face {
+  font-family: 'Archivo Black';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/archivo-black.woff2') format('woff2');
 }
-::-webkit-scrollbar-track {
-  background: #1f2937;
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/space-grotesk.woff2') format('woff2');
 }
-::-webkit-scrollbar-thumb {
-  background: #4b5563;
-  border-radius: 3px;
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/space-grotesk.woff2') format('woff2');
 }
 
-/* Smooth transitions */
-* {
-  transition-property: background-color, border-color, opacity;
-  transition-duration: 150ms;
+/* Brutalist scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0f1e;
+}
+::-webkit-scrollbar-thumb {
+  background: #2e5bff;
+  border: 3px solid #0b0f1e;
+}
+
+/* No tap highlight flash on mobile */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }

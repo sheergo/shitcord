@@ -45,6 +45,8 @@ const ShareIcon = () => (
   </svg>
 );
 
+const btnBase = 'w-11 h-11 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2';
+
 export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onClickShare }) {
   const p = participant;
   const color = p.color || '#5865F2';
@@ -87,70 +89,73 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
   // State-based background:
   // - Speaking: user's color at 35% opacity
   // - Muted/deafened: red tint
-  // - Idle: user's color at 15% opacity
+  // - Idle: user's color at 40% opacity
   const bgAlpha = p.isSpeaking ? '35' : '40';
   const bgColor = isMutedOrDeaf
     ? 'rgba(239,68,68,0.40)'
     : `${color}${bgAlpha}`;
 
+  // Brutalist border + hard shadow, state-driven:
+  // speaking punches orange, sharing is electric blue, muted is red
+  const borderColor = isMutedOrDeaf ? '#FF3B30'
+    : p.isSpeaking ? '#FF6B35'
+    : p.isSharing ? '#2E5BFF'
+    : '#05070D';
+  const shadowStyle = isMutedOrDeaf
+    ? { boxShadow: '6px 6px 0 0 #FF3B30' }
+    : p.isSpeaking
+    ? { boxShadow: '6px 6px 0 0 #FF6B35' }
+    : p.isSharing
+    ? { boxShadow: '6px 6px 0 0 #2E5BFF' }
+    : { boxShadow: '4px 4px 0 0 #05070D' };
+
+  // Level bar along the bottom edge — state-based color + width.
+  // Speaking: orange fill proportional to level
+  // Muted/deafened: solid red
+  // Idle: barely visible trace
+  const hasAudio = lvl > 0;
+  const fillStyle = isMutedOrDeaf
+    ? { width: '100%', backgroundColor: '#FF3B30' }
+    : (hasAudio || p.isSpeaking)
+    ? { width: `${Math.max(8, lvl)}%`, backgroundColor: '#FF6B35' }
+    : { width: '100%', backgroundColor: 'rgba(244,246,251,0.10)' };
+
   const isCircle = variant === 'circle';
   const sizeClass = isCircle
-    ? 'w-[28vw] min-w-[130px] max-w-[220px] h-[28vw] min-h-[130px] max-h-[220px]'
-    : 'w-full h-14';
-  const shapeClass = isCircle ? 'rounded-full' : 'rounded-xl';
-
-  // Ring: speaking glow or sharing highlight
-  const ringStyle = p.isSpeaking
-    ? { boxShadow: `0 0 0 4px ${color}, 0 0 24px ${color}66` }
-    : p.isSharing
-    ? { boxShadow: '0 0 0 4px #22c55e, 0 0 16px #22c55e44' }
-    : {};
-
-  // Audio level arc — full bottom contour, state-based color + opacity.
-  // Speaking (audio detected): green glow, full arc
-  // Muted/deafened: red, solid, full arc
-  // Idle (no audio): barely visible
-  const hasAudio = lvl > 0;
-  const arcColor = isMutedOrDeaf ? '#ef4444'
-    : (hasAudio || p.isSpeaking) ? '#22c55e'
-    : 'rgba(255,255,255,0.10)';
-  const arcOpacity = isMutedOrDeaf ? 1
-    : hasAudio ? Math.min(1, 0.3 + (lvl / 100) * 0.7)  // 0.3-1.0 based on level
-    : 0.25;
-  // Full semicircle arc (no sweep — always spans bottom 180°)
-  const arcD = 'M 6 50 A 44 44 0 0 1 94 50';
+    ? 'aspect-square w-full max-w-[260px] md:w-[210px]'
+    : 'w-full min-w-[160px] h-14 shrink-0';
 
   const showOverlay = isCircle && isMutedOrDeaf;
 
-  // ── Squircle variant ──
+  // ── Squircle variant (screen-share sidebar / mobile row) ──
   if (!isCircle) {
     return (
       <div
-        className={`relative flex items-center gap-2 px-3 ${sizeClass} ${shapeClass} transition-all duration-200 cursor-pointer`}
-        style={{ backgroundColor: bgColor, ...ringStyle }}
+        className={`relative flex items-center gap-2 px-3 ${sizeClass} transition-all duration-150 cursor-pointer`}
+        style={{ backgroundColor: bgColor, border: `2px solid ${borderColor}`, ...shadowStyle }}
         onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
       >
-        <span className="truncate flex-1 text-xs font-semibold">{p.nickname || '?'}{p.isLocal ? ' (you)' : ''}</span>
+        <span className="truncate flex-1 text-xs font-bold uppercase tracking-wide">{p.nickname || '?'}{p.isLocal ? ' (you)' : ''}</span>
         {p.audioLevel !== undefined && (
-          <div className="w-10 h-1 bg-black/30 rounded-full overflow-hidden flex-shrink-0">
-            <div className="h-full rounded-full transition-all duration-150" style={{ width: `${lvl}%`, backgroundColor: arcColor }} />
+          <div className="w-10 h-1.5 bg-ink border border-line flex-shrink-0">
+            <div className="h-full transition-all duration-150" style={fillStyle} />
           </div>
         )}
-        <div className="flex gap-0.5 flex-shrink-0">
+        <div className="flex gap-1 flex-shrink-0">
           <button onClick={(e) => { e.stopPropagation(); onToggleMute(p); }}
-            className={`p-1 rounded-full transition-colors ${isMutedOrDeaf ? 'bg-red-500/40 text-red-400' : 'text-white/50 hover:text-white/80'}`}
+            className={`p-1.5 w-10 h-10 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze ${isMutedOrDeaf ? 'bg-danger text-paper' : 'bg-ink/80 text-paper/60 hover:text-paper'}`}
             title={p.isMuted ? 'Unmute' : 'Mute'}>
             {isMutedOrDeaf ? <MicOffIcon /> : <MicOnIcon />}
           </button>
           {p.isLocal && (
             <button onClick={(e) => { e.stopPropagation(); onToggleDeafen(); }}
-              className={`p-1 rounded-full transition-colors ${p.isDeafened ? 'bg-red-500/40 text-red-400' : 'text-white/50 hover:text-white/80'}`}
+              className={`p-1.5 w-10 h-10 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze ${p.isDeafened ? 'bg-danger text-paper' : 'bg-ink/80 text-paper/60 hover:text-paper'}`}
               title={p.isDeafened ? 'Undeafen' : 'Deafen'}>
               {p.isDeafened ? <HeadphonesOffIcon /> : <HeadphonesIcon />}
             </button>
           )}
           {p.isSharing && (
-            <span className="p-1 rounded-full bg-green-500 text-white shadow-lg" title={`${p.nickname} is sharing`}>
+            <span className="p-1.5 w-10 h-10 flex items-center justify-center bg-electric text-paper border-2 border-line shadow-brut-sm" title={`${p.nickname} is sharing`}>
               <ShareIcon />
             </span>
           )}
@@ -159,55 +164,48 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
     );
   }
 
-  // ── Circle variant ──
+  // ── Circle variant (main grid card) ──
   return (
     <>
     <div
-      className={`relative flex flex-col items-center justify-center ${sizeClass} ${shapeClass} transition-all duration-300 ${p.isSharing ? 'cursor-pointer hover:scale-105' : ''}`}
-      style={{ backgroundColor: bgColor, ...ringStyle }}
+      className={`relative flex flex-col items-center justify-center ${sizeClass} transition-all duration-150 ${p.isSharing ? 'cursor-pointer' : ''}`}
+      style={{ backgroundColor: bgColor, border: `4px solid ${borderColor}`, ...shadowStyle }}
       onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
       onContextMenu={handleContextMenu}
     >
-      {/* Mute/deafen overlay icon — center of circle */}
+      {/* Mute/deafen overlay icon — center of card */}
       {showOverlay && (
-        <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none text-white/80">
-          {p.isDeafened ? <HeadphonesOffIcon /> : <MicOffIcon />}
+        <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
+          <span className="w-12 h-12 border-2 border-line bg-ink/80 flex items-center justify-center text-danger shadow-brut-sm">
+            {p.isDeafened ? <HeadphonesOffIcon /> : <MicOffIcon />}
+          </span>
         </div>
       )}
 
       {/* Nickname */}
-      <span className={`truncate px-3 max-w-full z-10 text-base font-bold ${showOverlay ? 'opacity-30' : ''}`}>
+      <span className={`truncate px-3 max-w-full z-10 text-sm sm:text-base font-bold uppercase tracking-wide ${showOverlay ? 'opacity-30' : ''}`}>
         {p.nickname || 'Unknown'}
       </span>
-      {p.isLocal && <span className={`text-[10px] text-white/50 z-10 ${showOverlay ? 'opacity-30' : ''}`}>(you)</span>}
+      {p.isLocal && <span className={`text-[9px] font-bold uppercase tracking-widest text-paper/50 z-10 ${showOverlay ? 'opacity-30' : ''}`}>(you)</span>}
 
       {/* Screen sharing hover overlay */}
       {p.isSharing && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center z-20 rounded-full bg-black/50 opacity-0 hover:opacity-100 transition-opacity">
+        <div className="absolute inset-0 flex flex-col items-center justify-center z-20 bg-ink/70 border-4 border-electric opacity-0 hover:opacity-100 transition-opacity">
           <ShareIcon />
-          <span className="text-xs mt-1 text-green-400 font-semibold">View Stream</span>
+          <span className="font-display text-sm mt-2 text-electric">VIEW STREAM</span>
         </div>
       )}
 
-      {/* Audio level arc — bottom contour, state-based color */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100">
-        <path
-          d={arcD}
-          fill="none" stroke={arcColor} strokeWidth="3" strokeLinecap="round"
-          className="transition-all duration-300"
-          style={{ opacity: arcOpacity }}
-        />
-      </svg>
+      {/* Level bar — bottom edge */}
+      <div className="absolute bottom-0 left-0 right-0 h-2.5 z-10 pointer-events-none">
+        <div className="h-full transition-all duration-150" style={fillStyle} />
+      </div>
 
       {/* Bottom controls */}
-      <div className="absolute bottom-1.5 flex gap-1.5 z-10">
+      <div className="absolute bottom-3.5 flex gap-2 z-10">
         <button
           onClick={(e) => { e.stopPropagation(); onToggleMute(p); }}
-          className={`p-1.5 rounded-full transition-all ${
-            isMutedOrDeaf
-              ? 'bg-red-500 text-white shadow-lg'
-              : 'bg-white/10 text-white/60 hover:text-white hover:bg-white/20'
-          }`}
+          className={`${btnBase} ${isMutedOrDeaf ? 'bg-danger text-paper' : 'bg-ink/80 text-paper/60 hover:text-paper'}`}
           title={p.isMuted ? (p.isLocal ? 'Unmute yourself' : `Unmute ${p.nickname}`) : (p.isLocal ? 'Mute yourself' : `Mute ${p.nickname}`)}
         >
           {isMutedOrDeaf ? <MicOffIcon /> : <MicOnIcon />}
@@ -216,11 +214,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
         {p.isLocal && (
           <button
             onClick={(e) => { e.stopPropagation(); onToggleDeafen(); }}
-            className={`p-1.5 rounded-full transition-all ${
-              p.isDeafened
-                ? 'bg-red-500 text-white shadow-lg'
-                : 'bg-white/10 text-white/60 hover:text-white hover:bg-white/20'
-            }`}
+            className={`${btnBase} ${p.isDeafened ? 'bg-danger text-paper' : 'bg-ink/80 text-paper/60 hover:text-paper'}`}
             title={p.isDeafened ? 'Undeafen' : 'Deafen'}
           >
             {p.isDeafened ? <HeadphonesOffIcon /> : <HeadphonesIcon />}
@@ -228,7 +222,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
         )}
 
         {p.isSharing && (
-          <span className="p-1.5 rounded-full bg-green-500 text-white shadow-lg" title={`${p.nickname} is sharing`}>
+          <span className={`${btnBase} bg-electric text-paper`} title={`${p.nickname} is sharing`}>
             <ShareIcon />
           </span>
         )}
@@ -236,8 +230,8 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
 
       {/* Connection quality dot */}
       {p.connectionQuality && p.connectionQuality !== 'excellent' && (
-        <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full z-10 ${
-          p.connectionQuality === 'good' ? 'bg-yellow-400' : 'bg-red-500'
+        <div className={`absolute top-2 right-2 w-3 h-3 z-10 border border-line ${
+          p.connectionQuality === 'good' ? 'bg-blaze' : 'bg-danger'
         }`} title={p.connectionQuality} />
       )}
     </div>
@@ -246,18 +240,18 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
     {contextMenu && (
       <div
         ref={menuRef}
-        className="fixed z-50 bg-gray-800 border border-gray-600 rounded-lg shadow-xl py-2 px-3 min-w-[180px]"
-        style={{ left: Math.min(contextMenu.x, window.innerWidth - 200), top: Math.min(contextMenu.y, window.innerHeight - 180) }}
+        className="fixed z-50 bg-ink2 border-2 border-line shadow-brut py-2 px-3 min-w-[190px]"
+        style={{ left: Math.min(contextMenu.x, window.innerWidth - 210), top: Math.min(contextMenu.y, window.innerHeight - 190) }}
       >
-        <p className="text-sm font-semibold text-gray-200 mb-2 truncate">
+        <p className="text-sm font-bold uppercase tracking-wider text-paper mb-2 truncate">
           {p.nickname}
         </p>
 
         {onToggleUserMute && (
           <button
             onClick={() => { onToggleUserMute(p.nickname); }}
-            className={`w-full text-left text-sm px-2 py-1 rounded hover:bg-gray-700 transition-colors mb-2 ${
-              isUserMuted && isUserMuted(p.nickname) ? 'text-red-400' : 'text-gray-300'
+            className={`w-full text-left text-sm font-bold uppercase tracking-wider px-2 py-1.5 border-2 border-transparent hover:border-line hover:bg-ink transition-colors mb-2 ${
+              isUserMuted && isUserMuted(p.nickname) ? 'text-danger' : 'text-paper/80'
             }`}
           >
             {isUserMuted && isUserMuted(p.nickname) ? '🔇' : '🔊'} {' '}
@@ -267,7 +261,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
 
         {onSetUserVolume && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-gray-400">🔊</span>
+            <span className="text-xs text-paper/50">{'🔊'}</span>
             <input
               type="range"
               min="0"
@@ -278,9 +272,9 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
                 setCtxVolSlider(v);
                 onSetUserVolume(p.nickname, v / 100);
               }}
-              className="flex-1 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+              className="flex-1 h-1 bg-ink cursor-pointer accent-blaze"
             />
-            <span className="text-xs text-gray-400 w-8 text-right">
+            <span className="text-xs text-paper/60 w-8 text-right font-mono">
               {ctxVolSlider}%
             </span>
           </div>

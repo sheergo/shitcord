@@ -26,7 +26,7 @@ const StreamPane = forwardRef(function StreamPane({ dataUrl }, ref) {
   useImperativeHandle(ref, () => ({ renderFrame, clear, get canvas() { return canvasRef.current; } }), []);
 
   return (
-    <div ref={containerRef} className="relative flex-1 bg-black rounded-lg overflow-hidden border border-gray-800 min-h-0">
+    <div ref={containerRef} className="relative flex-1 bg-black overflow-hidden border-2 border-line min-h-0">
       {dataUrl ? (
         <img src={dataUrl} className="absolute inset-0 w-full h-full object-contain" alt="Screen share" />
       ) : (
@@ -39,7 +39,7 @@ const StreamPane = forwardRef(function StreamPane({ dataUrl }, ref) {
             ? document.exitFullscreen()
             : containerRef.current.requestFullscreen();
         }}
-        className="absolute top-2 right-2 z-10 p-1.5 rounded bg-black/50 hover:bg-black/70 text-white transition-colors"
+        className="absolute top-2 right-2 z-10 w-9 h-9 flex items-center justify-center bg-ink/70 border-2 border-line text-paper hover:text-blaze hover:border-blaze shadow-brut-sm transition-colors focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze"
         title="Toggle fullscreen"
       >
         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

@@ -105,10 +105,10 @@ export default function Room({ token, onLeave }) {
 
   if (connectionState === 'connecting') {
     return (
-      <div className="flex items-center justify-center h-full bg-gray-950">
-        <div className="text-center">
+      <div className="flex items-center justify-center h-full bg-ink p-4">
+        <div className="text-center bg-ink2 border-4 border-line shadow-brut px-10 py-8">
           <div className="animate-spin text-4xl mb-4">⏳</div>
-          <p className="text-gray-400">Connecting to room...</p>
+          <p className="text-sm font-bold uppercase tracking-widest text-paper/70">Connecting to room...</p>
         </div>
       </div>
     );
@@ -116,11 +116,11 @@ export default function Room({ token, onLeave }) {
 
   if (connectionState === 'error') {
     return (
-      <div className="flex items-center justify-center h-full bg-gray-950">
-        <div className="text-center max-w-sm">
-          <p className="text-red-400 text-lg mb-2">Connection failed</p>
-          <p className="text-gray-500 text-sm mb-4">{connectionError}</p>
-          <button onClick={handleLeave} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg">
+      <div className="flex items-center justify-center h-full bg-ink p-4">
+        <div className="text-center max-w-sm bg-ink2 border-4 border-danger shadow-brut p-8">
+          <p className="font-display text-lg text-danger mb-2">CONNECTION FAILED</p>
+          <p className="text-paper/60 text-sm mb-6">{connectionError}</p>
+          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
             Back to login
           </button>
         </div>
@@ -129,15 +129,16 @@ export default function Room({ token, onLeave }) {
   }
 
   return (
-    <div className="flex flex-col h-full bg-gray-950">
-      <div className="flex items-center justify-between px-4 py-3 bg-gray-900 border-b border-gray-800">
-        <div className="flex items-center gap-2">
-          <span className="text-green-400 text-lg">🟢</span>
-          <span className="font-semibold">Lobby</span>
-          <span className="text-gray-500 text-sm">&middot; {participants.length} connected</span>
+    <div className="flex flex-col h-full bg-ink">
+      <div className="flex items-center justify-between px-4 py-3 bg-ink2 border-b-4 border-line">
+        <div className="flex items-center gap-3">
+          <span className="font-display text-base sm:text-lg text-paper">💩 SHITCORD</span>
+          <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider border-2 border-line bg-ink text-paper/70 px-2 py-1">
+            {participants.length} online
+          </span>
         </div>
         {hasScreenShare && (
-          <button onClick={handleCloseStream} className="px-3 py-1 text-sm bg-gray-800 hover:bg-gray-700 rounded-lg transition-colors">
+          <button onClick={handleCloseStream} className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
             ✕ Close stream
           </button>
         )}
@@ -179,7 +180,7 @@ export default function Room({ token, onLeave }) {
       />
 
       <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
-        <span className="text-[10px] text-gray-700 select-none">{__APP_VERSION__}</span>
+        <span className="text-[10px] text-paper/30 select-none font-mono">{__APP_VERSION__}</span>
       </div>
 
       <StatsPanel voiceStats={voiceStats} screenStats={screenStats}

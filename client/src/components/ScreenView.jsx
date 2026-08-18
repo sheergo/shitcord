@@ -5,9 +5,9 @@ export default function ScreenView({ participants, onToggleMute, onToggleDeafen,
   const [volumeOpen, setVolumeOpen] = useState(false);
 
   return (
-    <div className="flex-1 flex overflow-hidden min-h-0">
-      {/* Left sidebar — user squares */}
-      <div className="w-44 flex-shrink-0 p-2 space-y-2 overflow-y-auto border-r border-gray-800 bg-gray-900/50">
+    <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
+      {/* Participants: horizontal row below stream on mobile, sidebar on md+ */}
+      <div className="order-2 md:order-1 md:w-48 flex-shrink-0 p-2 bg-ink2/60 border-t-4 md:border-t-0 md:border-r-4 border-line flex gap-2 overflow-x-auto md:flex-col md:space-y-2 md:overflow-y-auto md:overflow-x-hidden">
         {participants.map((p) => (
           <UserBadge
             key={p.nickname}
@@ -25,14 +25,14 @@ export default function ScreenView({ participants, onToggleMute, onToggleDeafen,
       </div>
 
       {/* Stream + screen audio controls */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="order-1 md:order-2 flex-1 flex flex-col min-w-0 min-h-0">
         {children}
 
         {/* Screen audio volume bar */}
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-900 border-t border-gray-800">
+        <div className="flex items-center gap-2 px-3 py-2 bg-ink2 border-t-4 border-line">
           <button
             onClick={() => setVolumeOpen(!volumeOpen)}
-            className="text-sm text-gray-400 hover:text-gray-200 transition-colors"
+            className="w-9 h-9 flex items-center justify-center border-2 border-line bg-ink text-paper/70 hover:text-paper shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
             title="Screen audio volume"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -46,7 +46,7 @@ export default function ScreenView({ participants, onToggleMute, onToggleDeafen,
               max="100"
               value={screenAudioVolume}
               onChange={(e) => onScreenAudioVolumeChange(Number(e.target.value))}
-              className="w-24 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+              className="w-24 h-1 bg-ink cursor-pointer accent-blaze"
             />
           )}
         </div>
