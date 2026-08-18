@@ -132,8 +132,8 @@ export default function Room({ token, onLeave }) {
     <div className="flex flex-col h-full bg-ink">
       <div className="flex items-center justify-between px-4 py-3 bg-ink2 border-b-4 border-line">
         <div className="flex items-center gap-3">
-          <span className="font-display text-base sm:text-lg text-paper">💩 SHITCORD</span>
-          <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider border-2 border-line bg-ink text-paper/70 px-2 py-1">
+          <span className="font-display text-lg sm:text-xl text-paper">💩 SHITCORD</span>
+          <span className="text-xs sm:text-sm font-bold uppercase tracking-wider border-2 border-line bg-ink text-paper/70 px-2 py-1">
             {participants.length} online
           </span>
         </div>

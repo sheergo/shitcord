@@ -135,7 +135,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
         style={{ backgroundColor: bgColor, border: `2px solid ${borderColor}`, ...shadowStyle }}
         onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
       >
-        <span className="truncate flex-1 text-xs font-bold uppercase tracking-wide">{p.nickname || '?'}{p.isLocal ? ' (you)' : ''}</span>
+        <span className="truncate flex-1 text-sm font-bold uppercase tracking-wide">{p.nickname || '?'}{p.isLocal ? ' (you)' : ''}</span>
         {p.audioLevel !== undefined && (
           <div className="w-10 h-1.5 bg-ink border border-line flex-shrink-0">
             <div className="h-full transition-all duration-150" style={fillStyle} />
@@ -183,10 +183,10 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       )}
 
       {/* Nickname */}
-      <span className={`truncate px-3 max-w-full z-10 text-sm sm:text-base font-bold uppercase tracking-wide ${showOverlay ? 'opacity-30' : ''}`}>
+      <span className={`truncate px-3 max-w-full z-10 text-base sm:text-lg font-bold uppercase tracking-wide ${showOverlay ? 'opacity-30' : ''}`}>
         {p.nickname || 'Unknown'}
       </span>
-      {p.isLocal && <span className={`text-[9px] font-bold uppercase tracking-widest text-paper/50 z-10 ${showOverlay ? 'opacity-30' : ''}`}>(you)</span>}
+      {p.isLocal && <span className={`text-[10px] font-bold uppercase tracking-widest text-paper/50 z-10 ${showOverlay ? 'opacity-30' : ''}`}>(you)</span>}
 
       {/* Screen sharing hover overlay */}
       {p.isSharing && (

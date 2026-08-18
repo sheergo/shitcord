@@ -50,7 +50,7 @@ export default function JoinForm({ onJoin }) {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-paper/60 mb-2" htmlFor="nickname">
+          <label className="block text-sm font-bold uppercase tracking-wider text-paper/60 mb-2" htmlFor="nickname">
             Nickname
           </label>
           <input
@@ -66,7 +66,7 @@ export default function JoinForm({ onJoin }) {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-paper/60 mb-2" htmlFor="password">
+          <label className="block text-sm font-bold uppercase tracking-wider text-paper/60 mb-2" htmlFor="password">
             Room password
           </label>
           <input
