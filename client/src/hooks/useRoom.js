@@ -190,8 +190,11 @@ export default function useRoom(token) {
         if (computeUserGain(from) === 0) return;
 
         try {
+          const dT0 = performance.now();
           const pcm = decodeOpus(opusPacket);
           playAudioBinary(from, pcm);
+          const dMs = performance.now() - dT0;
+          if (dMs > 50) console.warn(`[DIAG] TASK voice-decode ${dMs.toFixed(0)}ms from=${from}`);
         } catch (err) {
           // TEMP-DIAG: log decode failures (throttled)
           diagDecodeErrs++;
@@ -594,18 +597,24 @@ export default function useRoom(token) {
           if (isMutedRef.current || isDeafenedRef.current) return;
 
           try {
+            const dT0 = performance.now();
             const pcm = denoiseFrame(event.data);
             const rms = computeRms(pcm);
             localLevelRef.current = rms;
             audioLevelsRef.current[nicknameRef.current] = rms;
             const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
+            const dMs = performance.now() - dT0;
+            if (dMs > 50) console.warn(`[DIAG] TASK capture-encode ${dMs.toFixed(0)}ms`);
           } catch {
             // Opus encode failed — skip this frame
           }
         };
 
         // Speaking detection + audio level sync
+        let lastLevelsKey = '';
+        let lastStatsKey = '';
+        let lastMicLevel = -1;
         speakingInterval = setInterval(() => {
           if (cancelled) return;
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
@@ -625,26 +634,45 @@ export default function useRoom(token) {
             }
           }
 
-          // Sync audio levels + stats to state.
-          setAudioLevels({ ...audioLevelsRef.current });
-          setLocalMicLevel(rmsToLevel(localLevelRef.current));
+          // PERF: only push state when values actually changed. The previous
+          // unconditional 4x-setState-per-200ms storm re-rendered the whole
+          // room tree 5x/sec and drove GC pressure + long tasks — the main
+          // thread freezes that underran the audio buffer (crackle).
+          const levels = audioLevelsRef.current;
+          const levelsKey = Object.keys(levels)
+            .map((n) => `${n}:${levels[n] >= 0.05 ? Math.round(levels[n] * 10) : 0}`)
+            .join('|');
+          if (levelsKey !== lastLevelsKey) {
+            lastLevelsKey = levelsKey;
+            setAudioLevels({ ...levels });
+          }
 
-          // Stats: compute KB/s from 200ms window, reset accumulator.
+          const micLevel = rmsToLevel(localLevelRef.current);
+          if (micLevel !== lastMicLevel) {
+            lastMicLevel = micLevel;
+            setLocalMicLevel(micLevel);
+          }
+
+          // Stats: compute KB/s from window, reset accumulator.
           const s = statsRef.current;
           const voiceKbps = (s.voiceBytesWindow / 200) * (1000 / 1024); // bytes in 200ms → KB/s
           const screenKbps = (s.screenBytesWindow / 200) * (1000 / 1024);
           const screenFps = s.screenPktsWindow * 5; // packets in 200ms × 5 = per second
-          setVoiceStats({
-            packets: s.voicePkts,
-            kbps: Math.round(voiceKbps * 10) / 10,
-            totalMB: Math.round(s.voiceBytes / (1024 * 1024) * 100) / 100,
-          });
-          setScreenStats({
-            packets: s.screenPkts,
-            fps: Math.round(screenFps),
-            kbps: Math.round(screenKbps * 10) / 10,
-            totalMB: Math.round(s.screenBytes / (1024 * 1024) * 100) / 100,
-          });
+          const statsKey = `${Math.round(voiceKbps)}|${Math.round(screenKbps)}|${Math.round(screenFps)}`;
+          if (statsKey !== lastStatsKey) {
+            lastStatsKey = statsKey;
+            setVoiceStats({
+              packets: s.voicePkts,
+              kbps: Math.round(voiceKbps * 10) / 10,
+              totalMB: Math.round(s.voiceBytes / (1024 * 1024) * 100) / 100,
+            });
+            setScreenStats({
+              packets: s.screenPkts,
+              fps: Math.round(screenFps),
+              kbps: Math.round(screenKbps * 10) / 10,
+              totalMB: Math.round(s.screenBytes / (1024 * 1024) * 100) / 100,
+            });
+          }
           s.voiceBytesWindow = 0;
           s.screenPktsWindow = 0;
           s.screenBytesWindow = 0;
@@ -676,6 +704,22 @@ export default function useRoom(token) {
       if (lag > 25) console.warn(`[DIAG] LOOP-LAG ${lag.toFixed(0)}ms (main thread blocked)`);
       diagLastTick = nowTs;
     }, 200);
+
+    // TEMP-DIAG: Long Tasks API — every main-thread task >100ms is the
+    // direct cause of the audio buffer underruns (crackle). Logs them all.
+    let longTaskObserver = null;
+    if (typeof PerformanceObserver !== 'undefined') {
+      try {
+        longTaskObserver = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            console.warn(`[DIAG] LONGTASK ${Math.round(entry.duration)}ms`);
+          }
+        });
+        longTaskObserver.observe({ entryTypes: ['longtask'] });
+      } catch {
+        // unsupported browser — ignore
+      }
+    }
 
     const diagStateInterval = setInterval(() => {
       const ctx = playbackCtxRef.current;
@@ -718,8 +762,8 @@ export default function useRoom(token) {
     // scheduled audio = robotic double playback.
     const CHUNK_DURATION = 960 / 48000; // 20ms per 960-sample frame @48kHz
     const MAX_QUEUE = 20; // hard cap on queued-but-unscheduled chunks (400ms)
-    const TARGET_LEAD = 0.08; // 80ms scheduled ahead — absorbs jitter + stalls
-    const MAX_LEAD = 0.2; // 200ms latency bound; overflow drops, never rewinds
+    const TARGET_LEAD = 0.3; // 300ms scheduled ahead — survives the observed 200-260ms main-thread freezes
+    const MAX_LEAD = 0.6; // 600ms latency bound; overflow drops, never rewinds
 
     function getPlaybackCtx() {
       if (!playbackCtxRef.current) {
@@ -780,10 +824,16 @@ export default function useRoom(token) {
 
     function pumpPlayers() {
       for (const nick of Object.keys(audioPlayersRef.current)) {
+        const dT0 = performance.now();
         pumpPlayer(audioPlayersRef.current[nick]);
+        const dMs = performance.now() - dT0;
+        if (dMs > 50) console.warn(`[DIAG] TASK pump ${dMs.toFixed(0)}ms ${nick}`);
       }
       for (const nick of Object.keys(screenAudioPlayersRef.current)) {
+        const dT0 = performance.now();
         pumpPlayer(screenAudioPlayersRef.current[nick]);
+        const dMs = performance.now() - dT0;
+        if (dMs > 50) console.warn(`[DIAG] TASK pump ${dMs.toFixed(0)}ms ${nick}`);
       }
     }
 
@@ -856,6 +906,7 @@ export default function useRoom(token) {
       if (diagLagInterval) clearInterval(diagLagInterval);
       if (diagStateInterval) clearInterval(diagStateInterval);
       if (pumpInterval) clearInterval(pumpInterval);
+      if (longTaskObserver) longTaskObserver.disconnect();
 
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);
