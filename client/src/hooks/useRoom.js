@@ -1197,7 +1197,18 @@ export default function useRoom(token) {
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
-        audio: true,
+        // Request audio processing on the captured audio. Without AEC, the
+        // sharer's speakers (or a shared tab's audio) feed other callers'
+        // voices back into the display-audio loopback — viewers hear
+        // themselves. suppressLocalAudioPlayback also mutes tab audio on the
+        // sharer's machine so it can't loop back acoustically. Unsupported
+        // platforms ignore these (best-effort constraints).
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          suppressLocalAudioPlayback: true,
+        },
       });
       screenStreamRef.current = stream;
 

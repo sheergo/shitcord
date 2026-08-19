@@ -1,14 +1,8 @@
 export default function StatsPanel({ voiceStats, screenStats, visible, onToggle }) {
+  // The toggle lives in the Room header — a fixed bottom-right button
+  // overlapped the Leave button in the bottom bar.
   if (!visible) {
-    return (
-      <button
-        onClick={onToggle}
-        className="fixed bottom-10 right-2 z-50 w-9 h-9 flex items-center justify-center bg-ink2/90 border-2 border-line text-paper/50 hover:text-paper shadow-brut-sm transition-colors focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze"
-        title="Show stats"
-      >
-        {'📊'}
-      </button>
-    );
+    return null;
   }
 
   return (

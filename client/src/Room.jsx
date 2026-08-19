@@ -183,11 +183,21 @@ export default function Room({ token, onLeave }) {
             {participants.length} online
           </span>
         </div>
-        {hasScreenShare && (
-          <button onClick={handleCloseStream} className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
-            ✕ Close stream
+        <div className="flex items-center gap-2">
+          {hasScreenShare && (
+            <button onClick={handleCloseStream} className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
+              ✕ Close stream
+            </button>
+          )}
+          <button
+            onClick={() => setShowStats((v) => !v)}
+            className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
+            title={showStats ? 'Hide stats' : 'Show stats'}
+            aria-pressed={showStats}
+          >
+            📊 Stats
           </button>
-        )}
+        </div>
       </div>
 
       {hasScreenShare ? (
