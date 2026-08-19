@@ -7,7 +7,7 @@ export default function ScreenView({ participants, onToggleMute, onToggleDeafen,
   return (
     <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
       {/* Participants: vertical scrollable list below the pinned stream on mobile, sidebar on md+ */}
-      <div className="order-2 md:order-1 md:w-48 flex-shrink-0 flex-1 md:flex-none min-h-0 p-2 bg-ink2/60 border-t-4 md:border-t-0 md:border-r-4 border-line flex flex-col gap-2 overflow-y-auto overflow-x-hidden">
+      <div className="order-2 md:order-1 md:w-60 flex-shrink-0 flex-1 md:flex-none min-h-0 p-2 bg-ink2/60 border-t-4 md:border-t-0 md:border-r-4 border-line flex flex-col gap-2 overflow-y-auto overflow-x-hidden">
         {participants.map((p) => (
           <UserBadge
             key={p.nickname}
