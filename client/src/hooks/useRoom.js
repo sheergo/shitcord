@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { initOpus, encodeOpus, decodeOpus, concealLoss, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus, initScreenOpusDecoder, decodeScreenOpus, freeScreenOpusDecoder } from '../opus';
+import { initOpus, encodeOpus, ensureUserDecoder, decodeUserOpus, concealUserLoss, freeUserDecoder, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus, initScreenOpusDecoder, decodeScreenOpus, freeScreenOpusDecoder } from '../opus';
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 
@@ -192,8 +192,10 @@ export default function useRoom(token) {
 
         try {
           const dT0 = performance.now();
-          const pcm = decodeOpus(opusPacket);
-          playAudioBinary(from, pcm);
+          // Decode with THIS speaker's dedicated decoder — a shared decoder
+          // corrupts Opus state when streams interleave (3+ person crackle).
+          const pcm = decodeUserOpus(from, opusPacket);
+          if (pcm) playAudioBinary(from, pcm);
           const dMs = performance.now() - dT0;
           if (dMs > 50) console.warn(`[DIAG] TASK voice-decode ${dMs.toFixed(0)}ms from=${from}`);
         } catch (err) {
@@ -202,10 +204,10 @@ export default function useRoom(token) {
           if (diagDecodeErrs <= 10 || diagDecodeErrs % 100 === 0) {
             console.warn(`[DIAG] DECODE-ERR #${diagDecodeErrs} from=${from}: ${err && err.message ? err.message : err}`);
           }
-          // Decode failed — synthesize concealment frame
+          // Decode failed — synthesize concealment frame (per-speaker PLC)
           try {
-            const concealed = concealLoss();
-            playAudioBinary(from, concealed);
+            const concealed = concealUserLoss(from);
+            if (concealed) playAudioBinary(from, concealed);
           } catch {
             // ignore
           }
@@ -250,6 +252,12 @@ export default function useRoom(token) {
           }
 
           participantsRef.current = list;
+
+          // One Opus decoder per remote speaker — sharing one decoder across
+          // streams corrupts codec state (the 3+ participant crackle).
+          for (const p of list) {
+            if (!p.isLocal) ensureUserDecoder(p.nickname).catch(() => {});
+          }
 
           // Handle active screen share for late joiners
           if (msg.screenShare) {
@@ -299,6 +307,9 @@ export default function useRoom(token) {
           participantsRef.current = list;
           setParticipants([...list]);
 
+          // Dedicated decoder for the new speaker's stream
+          ensureUserDecoder(msg.nickname).catch(() => {});
+
           // Play join sound for other users (not self)
           if (msg.nickname !== nicknameRef.current && joinSoundRef.current) {
             joinSoundRef.current.currentTime = 0;
@@ -325,6 +336,8 @@ export default function useRoom(token) {
             try { audioPlayersRef.current[msg.nickname].gain.disconnect(); } catch { /* ignore */ }
             delete audioPlayersRef.current[msg.nickname];
           }
+          // Free their dedicated Opus decoder
+          freeUserDecoder(msg.nickname);
           // Clean up speaking timeout
           if (speakingTimeoutRef.current[msg.nickname]) {
             clearTimeout(speakingTimeoutRef.current[msg.nickname]);
