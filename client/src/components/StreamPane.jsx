@@ -30,7 +30,7 @@ const StreamPane = forwardRef(function StreamPane({ dataUrl }, ref) {
       {dataUrl ? (
         <img src={dataUrl} className="absolute inset-0 w-full h-full object-contain" alt="Screen share" />
       ) : (
-        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-contain" />
       )}
       <button
         onClick={() => {

@@ -4,6 +4,13 @@ function toLevel(level) {
   return Math.min(100, Math.round((level || 0) * 2000));
 }
 
+/** Touch-first devices get the menu as a bottom sheet; pointer devices a popup. */
+function isTouchDevice() {
+  return typeof window !== 'undefined'
+    && window.matchMedia
+    && window.matchMedia('(pointer: coarse)').matches;
+}
+
 /* ── SVG Icons ── */
 const MicOnIcon = () => (
   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
@@ -45,6 +52,14 @@ const ShareIcon = () => (
   </svg>
 );
 
+const MoreIcon = () => (
+  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+    <circle cx="12" cy="5" r="2.2" />
+    <circle cx="12" cy="12" r="2.2" />
+    <circle cx="12" cy="19" r="2.2" />
+  </svg>
+);
+
 const btnBase = 'w-11 h-11 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2';
 
 export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onClickShare }) {
@@ -53,21 +68,67 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
   const lvl = toLevel(p.audioLevel);
   const isMutedOrDeaf = p.isMuted || p.isDeafened;
 
-  // ── Right-click context menu (per-user voice volume + mute) ──
-  const [contextMenu, setContextMenu] = useState(null);
+  // ── Per-user menu (mute + volume) — opened by right-click, the ⋮ button, or long-press ──
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, touch } or null
   const [ctxVolSlider, setCtxVolSlider] = useState(100);
   const menuRef = useRef(null);
+  const pressTimer = useRef(null);
+  const pressOrigin = useRef(null);
+  const suppressClickRef = useRef(false);
 
-  const handleContextMenu = useCallback((e) => {
+  const openMenu = useCallback((x, y, touch) => {
     if (p.isLocal) return;
-    e.preventDefault();
-    e.stopPropagation();
     const currentVol = getUserVolume ? getUserVolume(p.nickname) : 100;
     setCtxVolSlider(currentVol);
-    setContextMenu({ x: e.clientX, y: e.clientY });
+    setContextMenu({ x, y, touch });
   }, [p.isLocal, p.nickname, getUserVolume]);
 
-  // Close context menu on outside click or Escape
+  const handleContextMenu = useCallback((e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenu(e.clientX, e.clientY, isTouchDevice());
+  }, [openMenu]);
+
+  const handleMoreClick = useCallback((e) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    openMenu(rect.right - 4, rect.bottom + 4, isTouchDevice());
+  }, [openMenu]);
+
+  // Long-press (touch/pen) opens the same menu; mouse users right-click instead
+  const startPress = useCallback((e) => {
+    if (p.isLocal || e.pointerType === 'mouse') return;
+    suppressClickRef.current = false;
+    const node = e.currentTarget;
+    pressOrigin.current = { x: e.clientX, y: e.clientY };
+    pressTimer.current = setTimeout(() => {
+      pressTimer.current = null;
+      // Swallow the click that follows a long-press so the stream doesn't open too
+      suppressClickRef.current = true;
+      const rect = node.getBoundingClientRect();
+      openMenu(rect.left + rect.width / 2, rect.bottom, true);
+    }, 500);
+  }, [p.isLocal, openMenu]);
+
+  const cancelPress = useCallback(() => {
+    if (pressTimer.current) {
+      clearTimeout(pressTimer.current);
+      pressTimer.current = null;
+    }
+  }, []);
+
+  // Cancel the long-press only on real movement — fingers jitter while holding
+  const movePress = useCallback((e) => {
+    if (!pressTimer.current || !pressOrigin.current) return;
+    const dx = e.clientX - pressOrigin.current.x;
+    const dy = e.clientY - pressOrigin.current.y;
+    if (dx * dx + dy * dy > 100) cancelPress(); // >10px from the press origin
+  }, [cancelPress]);
+
+  // Clear any pending long-press timer on unmount
+  useEffect(() => () => cancelPress(), [cancelPress]);
+
+  // Close menu on outside press or Escape
   useEffect(() => {
     if (!contextMenu) return;
     function close(e) {
@@ -85,6 +146,25 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       document.removeEventListener('keydown', onKey);
     };
   }, [contextMenu]);
+
+  // Capture-phase guard: after a long-press opened the menu, eat the click
+  // that follows (before it can reach the tile or any of its buttons).
+  const swallowClick = useCallback((e) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, []);
+
+  const pressProps = {
+    onPointerDown: startPress,
+    onPointerMove: movePress,
+    onPointerUp: cancelPress,
+    onPointerCancel: cancelPress,
+    onPointerLeave: cancelPress,
+    onClickCapture: swallowClick,
+  };
 
   // State-based background:
   // - Speaking: user's color at 35% opacity
@@ -127,13 +207,83 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
 
   const showOverlay = isCircle && isMutedOrDeaf;
 
-  // ── Squircle variant (screen-share sidebar / mobile row) ──
+  const menuEl = contextMenu && (
+    <>
+      {contextMenu.touch && (
+        <div className="fixed inset-0 z-40 bg-black/60" onClick={() => setContextMenu(null)} />
+      )}
+      <div
+        ref={menuRef}
+        className={
+          contextMenu.touch
+            ? 'fixed bottom-0 left-0 right-0 z-50 bg-ink2 border-t-4 border-line shadow-brut px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+            : 'fixed z-50 bg-ink2 border-2 border-line shadow-brut py-2 px-3 min-w-[190px]'
+        }
+        style={contextMenu.touch ? undefined : { left: Math.min(contextMenu.x, window.innerWidth - 210), top: Math.min(contextMenu.y, window.innerHeight - 190) }}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <p className="text-sm font-bold uppercase tracking-wider text-paper truncate">
+            {p.nickname}
+          </p>
+          {contextMenu.touch && (
+            <button
+              onClick={() => setContextMenu(null)}
+              className="shrink-0 w-8 h-8 flex items-center justify-center bg-ink text-paper/70 hover:text-paper border-2 border-line"
+              aria-label="Close menu"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+
+        {onToggleUserMute && (
+          <button
+            onClick={() => { onToggleUserMute(p.nickname); }}
+            className={`w-full text-left text-sm font-bold uppercase tracking-wider border-2 border-transparent hover:border-line hover:bg-ink transition-colors mb-2 ${
+              contextMenu.touch ? 'px-2 py-3' : 'px-2 py-1.5'
+            } ${
+              isUserMuted && isUserMuted(p.nickname) ? 'text-danger' : 'text-paper/80'
+            }`}
+          >
+            {isUserMuted && isUserMuted(p.nickname) ? '🔇' : '🔊'} {' '}
+            {isUserMuted && isUserMuted(p.nickname) ? 'Unmute Voice' : 'Mute Voice'}
+          </button>
+        )}
+
+        {onSetUserVolume && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-paper/50">{'🔊'}</span>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              value={ctxVolSlider}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setCtxVolSlider(v);
+                onSetUserVolume(p.nickname, v / 100);
+              }}
+              className="flex-1 h-1 bg-ink cursor-pointer accent-blaze"
+            />
+            <span className="text-xs text-paper/60 w-8 text-right font-mono">
+              {ctxVolSlider}%
+            </span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  // ── Squircle variant (screen-share sidebar / mobile list) ──
   if (!isCircle) {
     return (
+      <>
       <div
-        className={`relative flex items-center gap-2 px-3 ${sizeClass} transition-all duration-150 cursor-pointer`}
-        style={{ backgroundColor: bgColor, border: `2px solid ${borderColor}`, ...shadowStyle }}
+        className={`relative flex items-center gap-2 px-3 ${sizeClass} transition-all duration-150 cursor-pointer select-none`}
+        style={{ backgroundColor: bgColor, border: `2px solid ${borderColor}`, WebkitTouchCallout: 'none', ...shadowStyle }}
         onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
+        onContextMenu={handleContextMenu}
+        {...pressProps}
       >
         <span className="truncate flex-1 text-sm font-bold uppercase tracking-wide">{p.nickname || '?'}{p.isLocal ? ' (you)' : ''}</span>
         {p.audioLevel !== undefined && (
@@ -154,6 +304,14 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
               {p.isDeafened ? <HeadphonesOffIcon /> : <HeadphonesIcon />}
             </button>
           )}
+          {!p.isLocal && (
+            <button onClick={handleMoreClick}
+              className="p-1.5 w-10 h-10 flex items-center justify-center border-2 border-line bg-ink/80 text-paper/60 hover:text-paper shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze"
+              title={`Options for ${p.nickname}`}
+              aria-label={`Options for ${p.nickname}`}>
+              <MoreIcon />
+            </button>
+          )}
           {p.isSharing && (
             <span className="p-1.5 w-10 h-10 flex items-center justify-center bg-electric text-paper border-2 border-line shadow-brut-sm" title={`${p.nickname} is sharing`}>
               <ShareIcon />
@@ -161,6 +319,8 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
           )}
         </div>
       </div>
+      {menuEl}
+      </>
     );
   }
 
@@ -168,10 +328,11 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
   return (
     <>
     <div
-      className={`relative flex flex-col items-center justify-center ${sizeClass} transition-all duration-150 ${p.isSharing ? 'cursor-pointer' : ''}`}
-      style={{ backgroundColor: bgColor, border: `4px solid ${borderColor}`, ...shadowStyle }}
+      className={`group relative flex flex-col items-center justify-center ${sizeClass} transition-all duration-150 select-none ${p.isSharing ? 'cursor-pointer' : ''}`}
+      style={{ backgroundColor: bgColor, border: `4px solid ${borderColor}`, WebkitTouchCallout: 'none', ...shadowStyle }}
       onClick={() => { if (p.isSharing && onClickShare) onClickShare(p); }}
       onContextMenu={handleContextMenu}
+      {...pressProps}
     >
       {/* Mute/deafen overlay icon — center of card */}
       {showOverlay && (
@@ -188,9 +349,9 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       </span>
       {p.isLocal && <span className={`text-[10px] font-bold uppercase tracking-widest text-paper/50 z-10 ${showOverlay ? 'opacity-30' : ''}`}>(you)</span>}
 
-      {/* Screen sharing hover overlay */}
+      {/* Screen sharing hover overlay — pointer-events-none so the tile buttons stay clickable */}
       {p.isSharing && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center z-20 bg-ink/70 border-4 border-electric opacity-0 hover:opacity-100 transition-opacity">
+        <div className="absolute inset-0 flex flex-col items-center justify-center z-20 bg-ink/70 border-4 border-electric opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
           <ShareIcon />
           <span className="font-display text-sm mt-2 text-electric">VIEW STREAM</span>
         </div>
@@ -221,6 +382,17 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
           </button>
         )}
 
+        {!p.isLocal && (
+          <button
+            onClick={handleMoreClick}
+            className={`${btnBase} bg-ink/80 text-paper/60 hover:text-paper`}
+            title={`Options for ${p.nickname}`}
+            aria-label={`Options for ${p.nickname}`}
+          >
+            <MoreIcon />
+          </button>
+        )}
+
         {p.isSharing && (
           <span className={`${btnBase} bg-electric text-paper`} title={`${p.nickname} is sharing`}>
             <ShareIcon />
@@ -236,51 +408,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       )}
     </div>
 
-    {/* Right-click context menu — per-user voice volume */}
-    {contextMenu && (
-      <div
-        ref={menuRef}
-        className="fixed z-50 bg-ink2 border-2 border-line shadow-brut py-2 px-3 min-w-[190px]"
-        style={{ left: Math.min(contextMenu.x, window.innerWidth - 210), top: Math.min(contextMenu.y, window.innerHeight - 190) }}
-      >
-        <p className="text-sm font-bold uppercase tracking-wider text-paper mb-2 truncate">
-          {p.nickname}
-        </p>
-
-        {onToggleUserMute && (
-          <button
-            onClick={() => { onToggleUserMute(p.nickname); }}
-            className={`w-full text-left text-sm font-bold uppercase tracking-wider px-2 py-1.5 border-2 border-transparent hover:border-line hover:bg-ink transition-colors mb-2 ${
-              isUserMuted && isUserMuted(p.nickname) ? 'text-danger' : 'text-paper/80'
-            }`}
-          >
-            {isUserMuted && isUserMuted(p.nickname) ? '🔇' : '🔊'} {' '}
-            {isUserMuted && isUserMuted(p.nickname) ? 'Unmute Voice' : 'Mute Voice'}
-          </button>
-        )}
-
-        {onSetUserVolume && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-paper/50">{'🔊'}</span>
-            <input
-              type="range"
-              min="0"
-              max="200"
-              value={ctxVolSlider}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setCtxVolSlider(v);
-                onSetUserVolume(p.nickname, v / 100);
-              }}
-              className="flex-1 h-1 bg-ink cursor-pointer accent-blaze"
-            />
-            <span className="text-xs text-paper/60 w-8 text-right font-mono">
-              {ctxVolSlider}%
-            </span>
-          </div>
-        )}
-      </div>
-    )}
-  </>
+    {menuEl}
+    </>
   );
 }
