@@ -12,7 +12,12 @@ build:
     - npm install
     - VITE_APP_VERSION="${CI_COMMIT_SHORT_SHA:-dev}" npm run build
     - cd ..
-    - docker build -t voxroom:latest .
+    - |
+      docker build \
+        --build-arg ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+        --build-arg JWT_SECRET="$JWT_SECRET" \
+        --build-arg APP_ORIGIN="$APP_ORIGIN" \
+        -t voxroom:latest .
     - docker save voxroom:latest | gzip > voxroom.tar.gz
   artifacts:
     paths:

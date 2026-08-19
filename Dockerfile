@@ -15,6 +15,14 @@ COPY server/ /app/server/
 WORKDIR /app/server
 RUN npm install --production
 
+# Server runtime config — injected at build time from CI variables
+ARG ADMIN_PASSWORD
+ARG JWT_SECRET
+ARG APP_ORIGIN
+ENV ADMIN_PASSWORD=${ADMIN_PASSWORD} \
+    JWT_SECRET=${JWT_SECRET} \
+    APP_ORIGIN=${APP_ORIGIN}
+
 # SQLite lives under the mounted ./data volume
 ENV DB_PATH=/app/server/data/data.sqlite
 
