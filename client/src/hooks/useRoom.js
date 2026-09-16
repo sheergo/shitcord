@@ -96,6 +96,57 @@ export default function useRoom(token) {
     let cancelled = false;
     let diagDecodeErrs = 0; // TEMP-DIAG: decode error counter
 
+    // TEMP-DIAG (?bgdiag=1): mobile background probe. Samples visibility,
+    // AudioContext states, worklet post rate, packets sent, and max frame
+    // RMS every second into an on-screen panel. Tells us which layer dies
+    // when the PWA is backgrounded. Remove this block after diagnosis.
+    // Armed via ?bgdiag=1 (or =0 to disarm) and persisted so the installed
+    // PWA (which always opens at /) inherits the flag.
+    const bgDiagParam = new URLSearchParams(window.location.search).get('bgdiag');
+    const bgDiag = bgDiagParam
+      ? (localStorage.setItem('voxroom_bgdiag', bgDiagParam), true)
+      : localStorage.getItem('voxroom_bgdiag') === '1';
+    const bgEvents = []; // event log lines with relative seconds
+    let bgPosts = 0; // worklet frames posted this sample window
+    let bgSent = 0; // audio packets sent this sample window
+    let bgRmsMax = 0; // loudest frame RMS this sample window
+    let bgDiv = null;
+    let bgDiagInterval = null;
+    const bgStart = performance.now();
+
+    const bgLog = (line) => {
+      if (!bgDiag) return;
+      bgEvents.push(`${((performance.now() - bgStart) / 1000).toFixed(1)}s ${line}`);
+      if (bgEvents.length > 300) bgEvents.shift();
+    };
+
+    const bgTrackState = () => {
+      const s = localStreamRef.current;
+      if (!s) return 'none';
+      const t = s.getAudioTracks()[0];
+      return t ? `muted=${t.muted} ready=${t.readyState}` : 'no-track';
+    };
+
+    const bgAttachTrack = (stream) => {
+      if (!bgDiag) return;
+      stream.getAudioTracks().forEach((t) => {
+        t.addEventListener('mute', () => bgLog('track: mute'));
+        t.addEventListener('unmute', () => bgLog('track: unmute'));
+        t.addEventListener('ended', () => bgLog('track: ended'));
+      });
+    };
+
+    if (bgDiag) {
+      bgDiv = document.createElement('div');
+      bgDiv.style.cssText =
+        'position:fixed;top:0;left:0;z-index:99999;max-width:96vw;max-height:85vh;overflow:auto;' +
+        'background:rgba(0,0,0,0.88);color:#0f0;font:10px/1.4 monospace;padding:8px;white-space:pre-wrap;';
+      document.body.appendChild(bgDiv);
+      bgLog('bgdiag enabled');
+      document.addEventListener('visibilitychange', () =>
+        bgLog(`visibility -> ${document.visibilityState}`));
+    }
+
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const wsUrl = `${protocol}://${window.location.host}/ws`;
@@ -506,7 +557,8 @@ export default function useRoom(token) {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e) => {
+      bgLog(`ws close code=${e ? e.code : '?'}`);
       if (!cancelled) {
         setConnectionState('disconnected');
       }
@@ -537,9 +589,16 @@ export default function useRoom(token) {
         });
         if (cancelled) return;
         localStreamRef.current = stream;
+        bgAttachTrack(stream);
+        bgLog('mic stream acquired');
 
         const audioCtx = new AudioContext({ sampleRate: 48000 });
         audioContextRef.current = audioCtx;
+        if (bgDiag) {
+          audioCtx.addEventListener('statechange', () =>
+            bgLog(`capture ctx -> ${audioCtx.state}`));
+          bgLog(`capture ctx created: ${audioCtx.state}`);
+        }
 
         const source = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
@@ -580,6 +639,7 @@ export default function useRoom(token) {
         // streamType: 0 = mic, 1 = screen audio.
         function sendAudioPacket(opusPacket, streamType) {
           if (ws.readyState !== WebSocket.OPEN) return;
+          if (bgDiag) bgSent++;
           const src = new Uint8Array(opusPacket);
           const out = new Uint8Array(1 + src.length);
           out[0] = streamType;
@@ -611,11 +671,13 @@ export default function useRoom(token) {
           }
           if (cancelled) return;
           if (isMutedRef.current || isDeafenedRef.current) return;
+          if (bgDiag) bgPosts++;
 
           try {
             const dT0 = performance.now();
             const pcm = denoiseFrame(event.data);
             const rms = computeRms(pcm);
+            if (bgDiag && rms > bgRmsMax) bgRmsMax = rms;
             localLevelRef.current = rms;
             audioLevelsRef.current[nicknameRef.current] = rms;
             const opusPacket = encodeOpus(pcm);
@@ -709,6 +771,29 @@ export default function useRoom(token) {
         ws.send(JSON.stringify({ type: 'ping', timestamp: ts }));
       }
     }, 5000);
+
+    // TEMP-DIAG (?bgdiag=1): 1s sampler — which layer dies in background?
+    if (bgDiag) {
+      bgDiagInterval = setInterval(() => {
+        const capCtx = audioContextRef.current;
+        const playCtx = playbackCtxRef.current;
+        bgLog(
+          `vis=${document.visibilityState} capCtx=${capCtx ? capCtx.state : '-'} ` +
+          `playCtx=${playCtx ? playCtx.state : '-'} posts=${bgPosts} sent=${bgSent} ` +
+          `rmsMax=${bgRmsMax.toFixed(4)} track[${bgTrackState()}] ws=${ws.readyState}`,
+        );
+        bgPosts = 0;
+        bgSent = 0;
+        bgRmsMax = 0;
+        if (bgDiv) {
+          bgDiv.textContent =
+            `BG-DIAG — 1 sample/s, newest last (posts=worklet frames/s, ` +
+            `sent=packets/s, rmsMax=louder=real mic audio)\n` +
+            `${'-'.repeat(80)}\n` +
+            bgEvents.slice(-60).join('\n');
+        }
+      }, 1000);
+    }
 
     // TEMP-DIAG: main-thread responsiveness + per-player queue state
     let diagClockStart = null;
@@ -965,6 +1050,8 @@ export default function useRoom(token) {
             if (cancelled) { newStream.getTracks().forEach((t) => t.stop()); return; }
             stream.getTracks().forEach((t) => t.stop());
             localStreamRef.current = newStream;
+            bgAttachTrack(newStream);
+            bgLog('mic re-acquired after background');
             const graph = micGraphRef.current;
             const ctx = audioContextRef.current;
             if (graph && ctx) {
@@ -1008,6 +1095,10 @@ export default function useRoom(token) {
 
       // Stop ping interval
       if (pingInterval) clearInterval(pingInterval);
+
+      // TEMP-DIAG cleanup
+      if (bgDiagInterval) clearInterval(bgDiagInterval);
+      if (bgDiv) bgDiv.remove();
 
       // TEMP-DIAG cleanup
       if (diagLagInterval) clearInterval(diagLagInterval);
