@@ -50,6 +50,12 @@ export default function useRoom(token) {
   const audioPlayersRef = useRef({});
   const audioLevelsRef = useRef({});
   const playbackCtxRef = useRef(null);
+  // Android background route: playback through a real <audio> element so
+  // Chrome treats the page as an active media session while hidden.
+  const mediaDestRef = useRef(null);   // MediaStreamAudioDestinationNode
+  const mediaTapRef = useRef(null);    // zero-gain branch to real destination (keeps ctx processing)
+  const keepAliveElRef = useRef(null); // the <audio> element
+  const isAndroidRef = useRef(/android/i.test(navigator.userAgent));
   const localLevelRef = useRef(0);
   const statsRef = useRef({
     voicePkts: 0, voiceBytes: 0, voiceBytesWindow: 0,
@@ -779,7 +785,9 @@ export default function useRoom(token) {
         const playCtx = playbackCtxRef.current;
         bgLog(
           `vis=${document.visibilityState} capCtx=${capCtx ? capCtx.state : '-'} ` +
-          `playCtx=${playCtx ? playCtx.state : '-'} posts=${bgPosts} sent=${bgSent} ` +
+          `playCtx=${playCtx ? playCtx.state : '-'} ` +
+          `el=${keepAliveElRef.current ? (keepAliveElRef.current.paused ? 'paused' : 'playing') : '-'} ` +
+          `posts=${bgPosts} sent=${bgSent} ` +
           `rmsMax=${bgRmsMax.toFixed(4)} track[${bgTrackState()}] ws=${ws.readyState}`,
         );
         bgPosts = 0;
@@ -868,9 +876,62 @@ export default function useRoom(token) {
 
     function getPlaybackCtx() {
       if (!playbackCtxRef.current) {
-        playbackCtxRef.current = new AudioContext({ sampleRate: 48000 });
+        const ctx = new AudioContext({ sampleRate: 48000 });
+        playbackCtxRef.current = ctx;
+        // A context created outside a user gesture can start suspended
+        // (autoplay policy). Sticky activation from the join click usually
+        // lets this resume immediately; if not, recoverAfterBackground
+        // resumes it on the next visibility change.
+        ctx.resume().catch(() => { /* ignore */ });
+
+        if (isAndroidRef.current) {
+          // Route playback through a real <audio> element. Chrome on
+          // Android exempts media-element playback from background
+          // suspension and treats the page as an active media session —
+          // which may also keep mic capture alive while backgrounded.
+          const dest = ctx.createMediaStreamDestination();
+          mediaDestRef.current = dest;
+          // Chromium quirk: a MediaStreamDestination's track doesn't
+          // render until something pumps it. A 50ms silent burst primes
+          // it, after which the track renders continuously and the
+          // element keeps playing (advancing) through silence.
+          const prime = ctx.createConstantSource();
+          prime.offset.value = 0;
+          prime.connect(dest);
+          prime.start();
+          prime.stop(ctx.currentTime + 0.05);
+          // Insurance: silent branch into the real destination so the
+          // context stays actively processing regardless of element state.
+          mediaTapRef.current = ctx.createGain();
+          mediaTapRef.current.gain.value = 0;
+          mediaTapRef.current.connect(ctx.destination);
+          // The keepalive element plays the rendered stream.
+          const el = document.createElement('audio');
+          el.setAttribute('playsinline', '');
+          el.autoplay = true;
+          el.srcObject = dest.stream;
+          document.body.appendChild(el);
+          el.play().catch(() => { /* retried on visibilitychange */ });
+          keepAliveElRef.current = el;
+          if (bgDiag) bgLog('keepalive <audio> element created');
+        }
+        if (bgDiag) {
+          ctx.addEventListener('statechange', () => bgLog(`playback ctx -> ${ctx.state}`));
+          bgLog(`playback ctx created: ${ctx.state}`);
+        }
       }
       return playbackCtxRef.current;
+    }
+
+    // Connect a playback gain to the audible output: the media-element
+    // route on Android, the tuned direct destination everywhere else.
+    function connectPlaybackOutput(node) {
+      if (isAndroidRef.current && mediaDestRef.current) {
+        node.connect(mediaDestRef.current);
+        node.connect(mediaTapRef.current);
+      } else {
+        node.connect(getPlaybackCtx().destination);
+      }
     }
 
     function ensurePlayer(from) {
@@ -878,7 +939,7 @@ export default function useRoom(token) {
       const ctx = getPlaybackCtx();
       const gain = ctx.createGain();
       gain.gain.value = computeUserGain(from);
-      gain.connect(ctx.destination);
+      connectPlaybackOutput(gain);
       audioPlayersRef.current[from] = { nick: from, gain, queue: [], nextStartTime: 0, started: false, drops: 0 };
       return audioPlayersRef.current[from];
     }
@@ -966,7 +1027,7 @@ export default function useRoom(token) {
       const ctx = getPlaybackCtx();
       const gain = ctx.createGain();
       gain.gain.value = screenAudioVolumeRef.current;
-      gain.connect(ctx.destination);
+      connectPlaybackOutput(gain);
       screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0, started: false, drops: 0 }; // TEMP-DIAG: nick for logging
       return screenAudioPlayersRef.current[from];
     }
@@ -1018,6 +1079,18 @@ export default function useRoom(token) {
           artist: 'Voice chat',
           album: `${participantsRef.current.length} online`,
         });
+        // Claim the call as an active media session.
+        navigator.mediaSession.playbackState = 'playing';
+        // Lock-screen / headset controls map to the app's mute semantics:
+        // pause = deafen, play = undeafen. Never actually pause playback —
+        // the keepalive element must keep running in the background.
+        navigator.mediaSession.setActionHandler('play', () => {
+          if (isDeafenedRef.current) toggleDeafen();
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          if (!isDeafenedRef.current) toggleDeafen();
+        });
+        navigator.mediaSession.setActionHandler('stop', () => { /* no-op: keep the call alive */ });
       }
     } catch { /* ignore */ }
 
@@ -1030,6 +1103,13 @@ export default function useRoom(token) {
         if (ctx && ctx.state === 'suspended') {
           try { await ctx.resume(); } catch { /* ignore */ }
         }
+      }
+
+      // 1b. Android keepalive element: retry play() if it got paused
+      // (autoplay rejection at creation, or a pause from media controls).
+      const keepAliveEl = keepAliveElRef.current;
+      if (keepAliveEl && keepAliveEl.paused) {
+        keepAliveEl.play().catch(() => { /* ignore */ });
       }
 
       // 2. Mic: backgrounded mobile browsers end (or mute) the capture
@@ -1131,6 +1211,15 @@ export default function useRoom(token) {
       // Clear screen audio players
       screenAudioPlayersRef.current = {};
 
+      // Android keepalive <audio> element teardown — remove before the
+      // context it plays from closes.
+      if (keepAliveElRef.current) {
+        try { keepAliveElRef.current.remove(); } catch { /* ignore */ }
+        keepAliveElRef.current = null;
+      }
+      mediaDestRef.current = null;
+      mediaTapRef.current = null;
+
       // Close shared playback context (one for all remote + screen audio)
       if (playbackCtxRef.current) {
         try { playbackCtxRef.current.close(); } catch { /* ignore */ }
@@ -1183,7 +1272,13 @@ export default function useRoom(token) {
         wakeLock = null;
       }
       try {
-        if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = 'none';
+          navigator.mediaSession.setActionHandler('play', null);
+          navigator.mediaSession.setActionHandler('pause', null);
+          navigator.mediaSession.setActionHandler('stop', null);
+        }
       } catch { /* ignore */ }
       micGraphRef.current = null;
     };
