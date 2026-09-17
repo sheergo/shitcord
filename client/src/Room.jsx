@@ -110,6 +110,15 @@ export default function Room({ token, onLeave }) {
     /android/i.test(navigator.userAgent) && document.pictureInPictureEnabled;
   const bgWarnedRef = useRef(false);
   useEffect(() => {
+    // Android + PiP: show the banner proactively once the room connects,
+    // so the keep-call-alive button is available before locking the screen.
+    if (canKeepAlivePiP && connectionState === 'connected') {
+      setShowBgWarning(true);
+      return;
+    }
+    // Other mobile: warn once after the first hide while in the room.
+    // (Hiding while still connecting never rendered the banner before.)
+    if (connectionState !== 'connected') return;
     function onVis() {
       if (document.visibilityState === 'hidden' && !bgWarnedRef.current) {
         bgWarnedRef.current = true;
@@ -118,7 +127,7 @@ export default function Room({ token, onLeave }) {
     }
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
+  }, [canKeepAlivePiP, connectionState]);
 
   if (connectionState === 'connecting') {
     return (
