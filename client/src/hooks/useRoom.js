@@ -934,6 +934,10 @@ export default function useRoom(token) {
           el.autoplay = true;
           el.srcObject = pipStream;
           document.body.appendChild(el);
+          // Keep it invisible in the page (not display:none — PiP entry
+          // needs a rendered element); it only shows inside the PiP window.
+          el.style.cssText =
+            'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
           el.play().catch(() => { /* retried on visibilitychange */ });
           keepAliveElRef.current = el;
           if (bgDiag) {
