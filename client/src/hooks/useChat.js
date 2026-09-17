@@ -23,7 +23,13 @@ function playSound(kind) {
 
 function nicknameFromToken(token) {
   try {
-    return JSON.parse(atob(token.split('.')[1])).nickname;
+    // JWT payloads are base64url — normalize before atob (atob mishandles -/_)
+    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    // Decode as UTF-8 so non-ASCII nicknames survive (atob yields latin1).
+    const json = new TextDecoder().decode(
+      Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+    );
+    return JSON.parse(json).nickname;
   } catch {
     return null;
   }
@@ -57,6 +63,7 @@ export default function useChat({ sendJson, setChatHandler, token }) {
   const unreadRoomRef = useRef(0);
   const unreadByPeerRef = useRef({});
   const openRef = useRef({ room: false, peer: null });
+  const panelOpenRef = useRef(false);
   const meRef = useRef(nicknameFromToken(token));
 
   const commitRoom = useCallback((next) => { roomMessagesRef.current = next; setRoomMessages(next); }, []);
@@ -207,15 +214,15 @@ export default function useChat({ sendJson, setChatHandler, token }) {
   }, []);
 
   const togglePanel = useCallback(() => {
-    setPanelOpen((v) => {
-      const next = !v;
-      if (next) {
-        // Opening always lands on the thread list.
-        openRef.current.peer = null;
-        setActivePeer(null);
-      }
-      return next;
-    });
+    const next = !panelOpenRef.current;
+    panelOpenRef.current = next;
+    setPanelOpen(next);
+    // Opening lands on the thread list; closing drops the open thread too.
+    // A peer's DM arriving while the panel is closed must then count as
+    // unread (and must NOT be read-ACKed — that would advance the server
+    // watermark and permanently swallow the unread).
+    openRef.current.peer = null;
+    setActivePeer(null);
   }, []);
 
   const toggleRoomChat = useCallback(() => {
