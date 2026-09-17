@@ -50,11 +50,12 @@ export default function useRoom(token) {
   const audioPlayersRef = useRef({});
   const audioLevelsRef = useRef({});
   const playbackCtxRef = useRef(null);
-  // Android background route: playback through a real <audio> element so
+  // Android background route: playback through a real <video> element so
   // Chrome treats the page as an active media session while hidden.
   const mediaDestRef = useRef(null);   // MediaStreamAudioDestinationNode
   const mediaTapRef = useRef(null);    // zero-gain branch to real destination (keeps ctx processing)
-  const keepAliveElRef = useRef(null); // the <audio> element
+  const keepAliveElRef = useRef(null); // the <video> element (PiP carrier)
+  const keepAliveCtx2dRef = useRef(null); // canvas 2d ctx for PiP frame redraws
   const isAndroidRef = useRef(/android/i.test(navigator.userAgent));
   const localLevelRef = useRef(0);
   const statsRef = useRef({
@@ -918,12 +919,9 @@ export default function useRoom(token) {
           canvas.width = 160;
           canvas.height = 90;
           const c2d = canvas.getContext('2d');
-          c2d.fillStyle = '#101013';
-          c2d.fillRect(0, 0, canvas.width, canvas.height);
-          c2d.fillStyle = '#e8e6e3';
-          c2d.font = 'bold 13px monospace';
-          c2d.textAlign = 'center';
-          c2d.fillText('SHITCORD — call alive', canvas.width / 2, 50);
+          keepAliveCtx2dRef.current = c2d;
+          pipDrawnText = 'call alive';
+          drawKeepAliveFrame(c2d, pipDrawnText);
           const pipStream = new MediaStream([
             ...dest.stream.getAudioTracks(),
             ...canvas.captureStream(30).getVideoTracks(),
@@ -1068,6 +1066,43 @@ export default function useRoom(token) {
     }
 
     const pumpInterval = setInterval(pumpPlayers, 10);
+
+    // PiP window: redraw the frame with the current loudest speaker.
+    function drawKeepAliveFrame(cctx, text) {
+      cctx.fillStyle = '#101013';
+      cctx.fillRect(0, 0, 160, 90);
+      cctx.textAlign = 'center';
+      cctx.fillStyle = '#9aa0a6';
+      cctx.font = 'bold 9px monospace';
+      cctx.fillText('💩 SHITCORD', 80, 16);
+      cctx.fillStyle = '#e8e6e3';
+      cctx.font = 'bold 13px monospace';
+      cctx.fillText(text, 80, 50);
+    }
+    let pipDrawnText = '';
+    const pipDrawInterval = setInterval(() => {
+      const cctx = keepAliveCtx2dRef.current;
+      if (!cctx) return;
+      // Loudest remote voice speaker above a low noise floor.
+      let loudest = null;
+      let loudestLevel = 0.02;
+      for (const [from, level] of Object.entries(audioLevelsRef.current)) {
+        if (from === nicknameRef.current) continue; // self
+        if (from.startsWith('screen:')) continue;   // screen audio
+        if (level > loudestLevel) {
+          loudestLevel = level;
+          loudest = from;
+        }
+      }
+      const nick = loudest && loudest.length > 14
+        ? `${loudest.slice(0, 13)}…`
+        : loudest;
+      const text = nick || 'call alive';
+      if (text !== pipDrawnText) {
+        pipDrawnText = text;
+        drawKeepAliveFrame(cctx, text);
+      }
+    }, 500);
 
     function playAudioBinary(from, float32) {
       if (cancelled) return;
@@ -1257,6 +1292,7 @@ export default function useRoom(token) {
       if (diagLagInterval) clearInterval(diagLagInterval);
       if (diagStateInterval) clearInterval(diagStateInterval);
       if (pumpInterval) clearInterval(pumpInterval);
+      if (pipDrawInterval) clearInterval(pipDrawInterval);
       if (longTaskObserver) longTaskObserver.disconnect();
 
       // Stop speaking interval
@@ -1292,6 +1328,7 @@ export default function useRoom(token) {
       }
       mediaDestRef.current = null;
       mediaTapRef.current = null;
+      keepAliveCtx2dRef.current = null;
 
       // Close shared playback context (one for all remote + screen audio)
       if (playbackCtxRef.current) {
