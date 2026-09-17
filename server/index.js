@@ -5,6 +5,9 @@ const { WebSocketServer } = require('ws');
 const {
   openDb, createUser, findUserByNickname, findUserById, deleteUser, listUsers,
   createInvite, consumeInvite, listInvites, revokeInvite,
+  insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
+  markDmDelivered, setRoomWatermark, getRoomWatermark,
+  setDmWatermark, getDmWatermarks,
 } = require('./db');
 const {
   hashPassword, verifyPassword, signUserToken, signAdminToken,
@@ -167,13 +170,15 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ---- WebSocket relay ----
-const participants = new Map(); // Map<WebSocket, { nickname, muted, latency }>
+const participants = new Map(); // Map<WebSocket, { nickname, uid, muted, latency }>
+const uidToSockets = new Map(); // Map<uid, Set<WebSocket>> — one user, many devices
 let activeScreenShare = null;   // { nickname, hasAudio, codec } or null
 const MAX_PARTICIPANTS = 5;
 
 function getParticipantList() {
   return Array.from(participants.values()).map((p) => ({
     nickname: p.nickname,
+    uid: p.uid,
     muted: p.muted,
     latency: p.latency || null,
   }));
@@ -188,6 +193,20 @@ function broadcast(message, excludeWs = null) {
   }
 }
 
+function sendToUid(uid, message) {
+  const set = uidToSockets.get(uid);
+  if (!set) return;
+  const data = JSON.stringify(message);
+  for (const ws of set) {
+    if (ws.readyState === 1) ws.send(data);
+  }
+}
+
+function validChatText(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  return t.length >= 1 && t.length <= 1000 ? t : null;
+}
+
 function createServer(port) {
   const server = app.listen(port, () => {
     if (require.main === module) {
@@ -200,6 +219,7 @@ function createServer(port) {
   wss.on('connection', (ws) => {
     let joined = false;
     let nickname = null;
+    let uid = null;
 
     ws.on('message', (raw, isBinary) => {
       // Binary = audio data. Relay directly with nickname prefix.
@@ -238,6 +258,7 @@ function createServer(port) {
               throw new Error('invalid or deleted user');
             }
             nickname = payload.nickname;
+            uid = payload.uid;
           } catch {
             ws.send(JSON.stringify({ type: 'error', message: 'invalid token' }));
             ws.close();
@@ -261,8 +282,10 @@ function createServer(port) {
             }
           }
 
-          participants.set(ws, { nickname, muted: false });
+          participants.set(ws, { nickname, uid, muted: false });
           joined = true;
+          if (!uidToSockets.has(uid)) uidToSockets.set(uid, new Set());
+          uidToSockets.get(uid).add(ws);
 
           // Send current participant list to the joiner
           ws.send(
@@ -273,8 +296,30 @@ function createServer(port) {
             }),
           );
 
+          // Text chat: full history + read watermarks.
+          ws.send(
+            JSON.stringify({
+              type: 'chat-state',
+              room: listRoomMessages(db, 200),
+              threads: listDmThreads(db, uid, 50).map((t) => ({
+                peerUid: t.peerUid,
+                nickname: t.nickname,
+                messages: t.messages.map((m) => ({
+                  id: m.id,
+                  from: m.from_uid === uid ? nickname : t.nickname,
+                  text: m.text,
+                  created_at: m.created_at,
+                  delivered_at: m.delivered_at,
+                  read_at: m.read_at,
+                })),
+              })),
+              roomWatermark: getRoomWatermark(db, uid),
+              dmWatermarks: getDmWatermarks(db, uid),
+            }),
+          );
+
           // Broadcast new participant to others
-          broadcast({ type: 'user-joined', nickname }, ws);
+          broadcast({ type: 'user-joined', nickname, uid }, ws);
           break;
         }
 
@@ -330,11 +375,99 @@ function createServer(port) {
           }
           break;
         }
+
+        case 'room-chat': {
+          if (!joined) return;
+          const text = validChatText(msg.text);
+          if (!text) {
+            ws.send(JSON.stringify({ type: 'chat-error', message: 'message must be 1-1000 characters' }));
+            return;
+          }
+          const row = insertRoomMessage(db, { uid, nickname, text });
+          broadcast({ type: 'room-chat-message', id: row.id, uid, nickname, text, created_at: row.created_at });
+          break;
+        }
+
+        case 'dm-send': {
+          if (!joined) return;
+          const text = validChatText(msg.text);
+          if (!text) {
+            ws.send(JSON.stringify({ type: 'chat-error', message: 'message must be 1-1000 characters' }));
+            return;
+          }
+          const peer = typeof msg.to === 'string' ? findUserByNickname(db, msg.to.trim()) : null;
+          if (!peer) {
+            ws.send(JSON.stringify({ type: 'chat-error', message: 'no such user' }));
+            return;
+          }
+          if (peer.id === uid) {
+            ws.send(JSON.stringify({ type: 'chat-error', message: 'you cannot message yourself' }));
+            return;
+          }
+          const row = insertDmMessage(db, { fromUid: uid, toUid: peer.id, text });
+          sendToUid(peer.id, {
+            type: 'dm-message',
+            id: row.id,
+            from_uid: uid,
+            from: nickname,
+            to_uid: peer.id,
+            text,
+            created_at: row.created_at,
+          });
+          ws.send(JSON.stringify({
+            type: 'dm-sent',
+            id: row.id,
+            to_uid: peer.id,
+            to: peer.nickname,
+            text,
+            created_at: row.created_at,
+          }));
+          break;
+        }
+
+        case 'dm-delivered': {
+          if (!joined) return;
+          const ids = Array.isArray(msg.ids) ? msg.ids.filter((x) => Number.isInteger(x)) : [];
+          if (!ids.length) return;
+          const updated = markDmDelivered(db, ids);
+          for (const fromUid of new Set(updated.map((r) => r.fromUid))) {
+            sendToUid(fromUid, {
+              type: 'dm-delivered',
+              ids: updated.filter((r) => r.fromUid === fromUid).map((r) => r.id),
+            });
+          }
+          break;
+        }
+
+        case 'dm-read': {
+          if (!joined) return;
+          const peerUid = Number.isInteger(msg.peer) ? msg.peer : null;
+          const lastId = Number.isInteger(msg.lastId) ? msg.lastId : 0;
+          if (!peerUid || lastId <= 0) return;
+          setDmWatermark(db, uid, peerUid, lastId);
+          sendToUid(peerUid, { type: 'dm-read', peer: uid, lastId });
+          break;
+        }
+
+        case 'room-read': {
+          if (!joined) return;
+          if (!Number.isInteger(msg.lastId) || msg.lastId <= 0) return;
+          setRoomWatermark(db, uid, msg.lastId);
+          break;
+        }
       }
     });
 
     ws.on('close', () => {
       if (joined && nickname) {
+        const p = participants.get(ws);
+        if (p) {
+          const set = uidToSockets.get(p.uid);
+          if (set) {
+            set.delete(ws);
+            if (set.size === 0) uidToSockets.delete(p.uid);
+          }
+        }
         participants.delete(ws);
         broadcast({ type: 'user-left', nickname });
       }
