@@ -6,6 +6,7 @@ import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
 import RoomChat from './components/RoomChat';
+import ChatPanel from './components/ChatPanel';
 import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
 
@@ -236,6 +237,21 @@ export default function Room({ token, onLeave }) {
             onClickShare={handleClickShare}
           />
         )}
+
+        <ChatPanel
+          open={chat.panelOpen}
+          onToggle={chat.togglePanel}
+          threads={chat.threads}
+          unreadByPeer={chat.unreadByPeer}
+          totalUnread={chat.totalUnread}
+          participants={participantsMerged.filter((p) => !p.isLocal)}
+          activePeer={chat.activePeer}
+          onOpenThread={chat.openThread}
+          onBack={chat.backToList}
+          onSend={chat.sendDm}
+          onStartNewDm={chat.startNewDm}
+          error={chat.sendError}
+        />
       </div>
 
       <RoomChat
