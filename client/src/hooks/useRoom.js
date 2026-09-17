@@ -23,6 +23,7 @@ export default function useRoom(token) {
   const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
+  const chatHandlerRef = useRef(null);
   const nicknameRef = useRef(null);
   const isMutedRef = useRef(isMuted);
   const isDeafenedRef = useRef(isDeafened);
@@ -232,6 +233,7 @@ export default function useRoom(token) {
 
           const list = msg.participants.map((p) => ({
             nickname: p.nickname,
+            uid: p.uid ?? null,
             muted: p.muted,
             latency: p.latency || null,
             isLocal: p.nickname === nicknameRef.current,
@@ -242,6 +244,7 @@ export default function useRoom(token) {
           if (!list.find((p) => p.isLocal)) {
             list.push({
               nickname: nicknameRef.current,
+              uid: null,
               muted: false,
               latency: null,
               isLocal: true,
@@ -296,6 +299,7 @@ export default function useRoom(token) {
           if (!list.find((p) => p.nickname === msg.nickname)) {
             list.push({
               nickname: msg.nickname,
+              uid: msg.uid ?? null,
               muted: false,
               latency: null,
               isLocal: false,
@@ -499,6 +503,17 @@ export default function useRoom(token) {
           );
           participantsRef.current = updated;
           setParticipants([...updated]);
+          break;
+        }
+
+        case 'chat-state':
+        case 'room-chat-message':
+        case 'dm-message':
+        case 'dm-sent':
+        case 'dm-delivered':
+        case 'dm-read':
+        case 'chat-error': {
+          if (chatHandlerRef.current) chatHandlerRef.current(msg);
           break;
         }
       }
@@ -1450,6 +1465,17 @@ export default function useRoom(token) {
     connectionState,
     connectionError,
     leaveRoom,
+    sendJson: useCallback((obj) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify(obj));
+      }
+    }, []),
+    setChatHandler: useCallback((handler) => {
+      chatHandlerRef.current = handler;
+      return () => {
+        if (chatHandlerRef.current === handler) chatHandlerRef.current = null;
+      };
+    }, []),
     screenTrack,
     isSharingScreen,
     startScreenShare,
