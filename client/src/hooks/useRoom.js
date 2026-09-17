@@ -123,7 +123,7 @@ export default function useRoom(token) {
     const bgLog = (line) => {
       if (!bgDiag) return;
       bgEvents.push(`${((performance.now() - bgStart) / 1000).toFixed(1)}s ${line}`);
-      if (bgEvents.length > 300) bgEvents.shift();
+      if (bgEvents.length > 3000) bgEvents.shift();
     };
 
     const bgTrackState = () => {
@@ -803,7 +803,7 @@ export default function useRoom(token) {
             `BG-DIAG — 1 sample/s, newest last (posts=worklet frames/s, ` +
             `sent=packets/s, rmsMax=louder=real mic audio)\n` +
             `${'-'.repeat(80)}\n` +
-            bgEvents.slice(-60).join('\n');
+            bgEvents.slice(-600).join('\n');
         }
       }, 1000);
     }
