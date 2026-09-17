@@ -606,6 +606,11 @@ export default function useRoom(token) {
           bgLog(`capture ctx created: ${audioCtx.state}`);
         }
 
+        // Unlock playback now that Chrome treats this page as actively
+        // capturing (autoplay exception) — a resume that failed before the
+        // mic stream existed succeeds here.
+        unlockPlayback();
+
         const source = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
@@ -882,7 +887,7 @@ export default function useRoom(token) {
         // (autoplay policy). Sticky activation from the join click usually
         // lets this resume immediately; if not, recoverAfterBackground
         // resumes it on the next visibility change.
-        ctx.resume().catch(() => { /* ignore */ });
+        ctx.resume().catch((err) => bgLog(`playback resume rejected: ${err && err.name}`));
 
         if (isAndroidRef.current) {
           // Route playback through a real <audio> element. Chrome on
@@ -931,6 +936,25 @@ export default function useRoom(token) {
         node.connect(mediaTapRef.current);
       } else {
         node.connect(getPlaybackCtx().destination);
+      }
+    }
+
+    // Retry the playback unlock once capture is active. Chrome's autoplay
+    // policy allows AudioContext resume + media-element playback on pages
+    // with a live getUserMedia stream, so a resume that failed at creation
+    // (before the mic stream existed) succeeds here.
+    function unlockPlayback() {
+      const ctx = playbackCtxRef.current;
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume()
+          .then(() => bgLog('unlock: playback resume ok'))
+          .catch((err) => bgLog(`unlock: playback resume rejected: ${err && err.name}`));
+      }
+      const el = keepAliveElRef.current;
+      if (el && el.paused) {
+        el.play()
+          .then(() => bgLog('unlock: keepalive play ok'))
+          .catch((err) => bgLog(`unlock: keepalive play rejected: ${err && err.name}`));
       }
     }
 
