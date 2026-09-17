@@ -5,6 +5,8 @@ import ScreenView from './components/ScreenView';
 import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
+import RoomChat from './components/RoomChat';
+import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
 
 export default function Room({ token, onLeave }) {
@@ -14,7 +16,10 @@ export default function Room({ token, onLeave }) {
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     getUserVolume, setScreenAudioVolume, audioLevels, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
+    sendJson, setChatHandler,
   } = useRoom(token);
+
+  const chat = useChat({ sendJson, setChatHandler, token });
 
   const [viewingShare, setViewingShare] = useState(null);
   const [screenVol, setScreenVol] = useState(100);
@@ -203,33 +208,44 @@ export default function Room({ token, onLeave }) {
         </div>
       </div>
 
-      {hasScreenShare ? (
-        <ScreenView
-          participants={participantsMerged}
-          onToggleMute={handleToggleMute}
-          onToggleDeafen={toggleDeafen}
-          onSetUserVolume={handleSetUserVolume}
-          onToggleUserMute={toggleUserMute}
-          isUserMuted={isUserMuted}
-          getUserVolume={getUserVolume}
-          onToggleShare={handleClickShare}
-          screenAudioVolume={screenVol}
-          onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
-        >
-          <StreamPane ref={handleStreamPaneRef} dataUrl={screenTrack?.dataUrl || null} />
-        </ScreenView>
-      ) : (
-        <UserGrid
-          participants={participantsMerged}
-          onToggleMute={handleToggleMute}
-          onToggleDeafen={toggleDeafen}
-          onSetUserVolume={handleSetUserVolume}
-          onToggleUserMute={toggleUserMute}
-          isUserMuted={isUserMuted}
-          getUserVolume={getUserVolume}
-          onClickShare={handleClickShare}
-        />
-      )}
+      <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
+        {hasScreenShare ? (
+          <ScreenView
+            participants={participantsMerged}
+            onToggleMute={handleToggleMute}
+            onToggleDeafen={toggleDeafen}
+            onSetUserVolume={handleSetUserVolume}
+            onToggleUserMute={toggleUserMute}
+            isUserMuted={isUserMuted}
+            getUserVolume={getUserVolume}
+            onToggleShare={handleClickShare}
+            screenAudioVolume={screenVol}
+            onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
+          >
+            <StreamPane ref={handleStreamPaneRef} dataUrl={screenTrack?.dataUrl || null} />
+          </ScreenView>
+        ) : (
+          <UserGrid
+            participants={participantsMerged}
+            onToggleMute={handleToggleMute}
+            onToggleDeafen={toggleDeafen}
+            onSetUserVolume={handleSetUserVolume}
+            onToggleUserMute={toggleUserMute}
+            isUserMuted={isUserMuted}
+            getUserVolume={getUserVolume}
+            onClickShare={handleClickShare}
+          />
+        )}
+      </div>
+
+      <RoomChat
+        open={chat.roomChatOpen}
+        onToggle={chat.toggleRoomChat}
+        messages={chat.roomMessages}
+        unreadCount={chat.unreadRoom}
+        onSend={chat.sendRoomChat}
+        error={chat.sendError}
+      />
 
       <BottomBar
         isMuted={isMuted} isDeafened={isDeafened} isSharing={isSharingScreen}
