@@ -818,7 +818,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = computeUserGain(from);
       connectPlaybackOutput(gain);
-      audioPlayersRef.current[from] = { nick: from, gain, queue: [], nextStartTime: 0, started: false, drops: 0 };
+      audioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0, started: false };
       return audioPlayersRef.current[from];
     }
 
@@ -854,7 +854,6 @@ export default function useRoom(token) {
       // Rewinding made new audio play on top of already-scheduled audio.
       if (player.nextStartTime > now + MAX_LEAD && player.queue.length > 0) {
         player.queue.shift();
-        player.drops++;
       }
     }
 
@@ -933,7 +932,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = screenAudioVolumeRef.current;
       connectPlaybackOutput(gain);
-      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0, started: false, drops: 0 };
+      screenAudioPlayersRef.current[from] = { gain, queue: [], nextStartTime: 0, started: false };
       return screenAudioPlayersRef.current[from];
     }
 
