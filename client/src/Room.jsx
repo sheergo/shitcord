@@ -5,21 +5,7 @@ import ScreenView from './components/ScreenView';
 import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
-
-const USER_COLORS = [
-  '#5865F2', '#57F287', '#FEE75C', '#EB459E', '#ED4245', '#FAA61A',
-  '#45C9F0', '#9B59B6', '#1ABC9C', '#E67E22', '#3498DB', '#2ECC71',
-];
-
-/** Pick a random unused color from the palette, cycling if all used. */
-function pickColor(usedColors) {
-  const available = USER_COLORS.filter((c) => !usedColors.has(c));
-  if (available.length === 0) {
-    // All colors used — pick a random one (collisions allowed beyond 12 users)
-    return USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)];
-  }
-  return available[Math.floor(Math.random() * available.length)];
-}
+import { userColor } from './utils/userColor';
 
 export default function Room({ token, onLeave }) {
   const {
@@ -33,25 +19,14 @@ export default function Room({ token, onLeave }) {
   const [viewingShare, setViewingShare] = useState(null);
   const [screenVol, setScreenVol] = useState(100);
 
-  // Assign each user a unique random color on first join; persist across re-renders
-  const colorMapRef = useRef({});
-
   const participantsMerged = useMemo(() => {
-    const usedColors = new Set(Object.values(colorMapRef.current));
-    return participants.map((p) => {
-      // Assign a new unique color if this user hasn't been seen before
-      if (!colorMapRef.current[p.nickname]) {
-        colorMapRef.current[p.nickname] = pickColor(usedColors);
-        usedColors.add(colorMapRef.current[p.nickname]);
-      }
-      return {
-        ...p,
-        color: colorMapRef.current[p.nickname],
-        audioLevel: audioLevels[p.nickname] ?? 0,
-        isMuted: p.isLocal ? isMuted : (p.muted || isUserMuted(p.nickname)),
-        isDeafened: p.isLocal ? isDeafened : false,
-      };
-    });
+    return participants.map((p) => ({
+      ...p,
+      color: userColor(p.nickname),
+      audioLevel: audioLevels[p.nickname] ?? 0,
+      isMuted: p.isLocal ? isMuted : (p.muted || isUserMuted(p.nickname)),
+      isDeafened: p.isLocal ? isDeafened : false,
+    }));
   }, [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
 
   const handleStreamPaneRef = useCallback((node) => {
