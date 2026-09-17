@@ -70,6 +70,9 @@ describe('db chat', () => {
     expect(rows.length).toBe(200);
     expect(rows[0].text).toBe('msg 205');   // newest first
     expect(rows[199].text).toBe('msg 6');
+    // Ask past the prune limit: exposes the table's true size, so this fails
+    // if the DELETE in insertRoomMessage is broken (LIMIT 200 would mask it).
+    expect(listRoomMessages(db, 300).length).toBe(200);
   });
 
   it('stores DMs and lists threads with peer nicknames, newest activity first', () => {
@@ -119,11 +122,18 @@ describe('db chat', () => {
     expect(getDmWatermarks(db, a.id)).toEqual([{ peerUid: b.id, lastMsgId: m1.id }]);
     setDmWatermark(db, a.id, b.id, m2.id);
     expect(getDmWatermarks(db, a.id)).toEqual([{ peerUid: b.id, lastMsgId: m2.id }]);
+    setDmWatermark(db, a.id, b.id, m1.id); // lower id must not regress the max
+    expect(getDmWatermarks(db, a.id)).toEqual([{ peerUid: b.id, lastMsgId: m2.id }]);
 
     const r1 = insertRoomMessage(db, { uid: b.id, nickname: 'bob', text: 'hey' });
     expect(getRoomWatermark(db, a.id)).toBe(0);
     setRoomWatermark(db, a.id, r1.id);
     expect(getRoomWatermark(db, a.id)).toBe(r1.id);
+    const r2 = insertRoomMessage(db, { uid: b.id, nickname: 'bob', text: 'hey again' });
+    setRoomWatermark(db, a.id, r2.id);
+    expect(getRoomWatermark(db, a.id)).toBe(r2.id);
+    setRoomWatermark(db, a.id, r1.id); // lower id must not regress the max
+    expect(getRoomWatermark(db, a.id)).toBe(r2.id);
   });
 });
 
