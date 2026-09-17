@@ -105,6 +105,9 @@ export default function Room({ token, onLeave }) {
 
   // One-time warning: mobile browsers pause calls when the tab is hidden.
   const [showBgWarning, setShowBgWarning] = useState(false);
+  // Android can keep the call alive in background via picture-in-picture.
+  const canKeepAlivePiP =
+    /android/i.test(navigator.userAgent) && document.pictureInPictureEnabled;
   const bgWarnedRef = useRef(false);
   useEffect(() => {
     function onVis() {
@@ -165,15 +168,31 @@ export default function Room({ token, onLeave }) {
         <div className="flex items-center justify-between gap-3 bg-blaze text-ink border-b-4 border-line px-4 py-2">
           <p className="text-xs sm:text-sm font-bold uppercase tracking-wide leading-snug">
             ⚠️ Mobile browsers pause your mic &amp; audio when this app is in the
-            background — keep this tab open. The screen stays awake during calls.
+            background —{' '}
+            {canKeepAlivePiP
+              ? 'tap 📌 Keep call alive, then lock the screen.'
+              : 'keep this tab open.'}{' '}
+            The screen stays awake during calls.
           </p>
-          <button
-            onClick={() => setShowBgWarning(false)}
-            className="shrink-0 w-9 h-9 flex items-center justify-center bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
-            aria-label="Dismiss"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {canKeepAlivePiP && (
+              <button
+                onClick={() =>
+                  document.dispatchEvent(new CustomEvent('voxroom-enter-pip'))
+                }
+                className="px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
+              >
+                📌 Keep call alive
+              </button>
+            )}
+            <button
+              onClick={() => setShowBgWarning(false)}
+              className="shrink-0 w-9 h-9 flex items-center justify-center bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
+              aria-label="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
       <div className="flex items-center justify-between px-4 py-3 bg-ink2 border-b-4 border-line">

@@ -890,10 +890,12 @@ export default function useRoom(token) {
         ctx.resume().catch((err) => bgLog(`playback resume rejected: ${err && err.name}`));
 
         if (isAndroidRef.current) {
-          // Route playback through a real <audio> element. Chrome on
+          // Route playback through a real <video> element. Chrome on
           // Android exempts media-element playback from background
-          // suspension and treats the page as an active media session —
-          // which may also keep mic capture alive while backgrounded.
+          // suspension and treats the page as an active media session.
+          // The video track lets the element enter picture-in-picture,
+          // which keeps mic capture alive while the screen is locked
+          // (hidden-tab capture is otherwise blocked by Chrome).
           const dest = ctx.createMediaStreamDestination();
           mediaDestRef.current = dest;
           // Chromium quirk: a MediaStreamDestination's track doesn't
@@ -910,15 +912,42 @@ export default function useRoom(token) {
           mediaTapRef.current = ctx.createGain();
           mediaTapRef.current.gain.value = 0;
           mediaTapRef.current.connect(ctx.destination);
+          // Static canvas frame → video track so the PiP window has
+          // something to show (audio-only streams render a black window).
+          const canvas = document.createElement('canvas');
+          canvas.width = 160;
+          canvas.height = 90;
+          const c2d = canvas.getContext('2d');
+          c2d.fillStyle = '#101013';
+          c2d.fillRect(0, 0, canvas.width, canvas.height);
+          c2d.fillStyle = '#e8e6e3';
+          c2d.font = 'bold 13px monospace';
+          c2d.textAlign = 'center';
+          c2d.fillText('SHITCORD — call alive', canvas.width / 2, 50);
+          const pipStream = new MediaStream([
+            ...dest.stream.getAudioTracks(),
+            ...canvas.captureStream(30).getVideoTracks(),
+          ]);
           // The keepalive element plays the rendered stream.
-          const el = document.createElement('audio');
+          const el = document.createElement('video');
           el.setAttribute('playsinline', '');
           el.autoplay = true;
-          el.srcObject = dest.stream;
+          el.srcObject = pipStream;
           document.body.appendChild(el);
           el.play().catch(() => { /* retried on visibilitychange */ });
           keepAliveElRef.current = el;
-          if (bgDiag) bgLog('keepalive <audio> element created');
+          if (bgDiag) {
+            el.addEventListener('enterpictureinpicture', () => bgLog('pip: entered'));
+            el.addEventListener('leavepictureinpicture', () => bgLog('pip: left'));
+            bgLog('keepalive <video> element created');
+          }
+          // Notification-shade media controls can also drop us into PiP
+          // (the handler runs with user activation from browser UI).
+          if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
+            navigator.mediaSession.setActionHandler('enterpictureinpicture', () => {
+              enterKeepAlivePiP();
+            });
+          }
         }
         if (bgDiag) {
           ctx.addEventListener('statechange', () => bgLog(`playback ctx -> ${ctx.state}`));
@@ -956,6 +985,17 @@ export default function useRoom(token) {
           .then(() => bgLog('unlock: keepalive play ok'))
           .catch((err) => bgLog(`unlock: keepalive play rejected: ${err && err.name}`));
       }
+    }
+
+    // Enter picture-in-picture for the keepalive video. Requires a user
+    // gesture, so it's driven by the banner button (CustomEvent) or the
+    // notification-shade media control — never called blindly on hide.
+    function enterKeepAlivePiP() {
+      const el = keepAliveElRef.current;
+      if (!el || document.pictureInPictureElement) return;
+      el.requestPictureInPicture()
+        .then(() => bgLog('pip: enter ok'))
+        .catch((err) => bgLog(`pip: enter rejected: ${err && err.name}`));
     }
 
     function ensurePlayer(from) {
@@ -1182,9 +1222,14 @@ export default function useRoom(token) {
       if (document.visibilityState === 'visible') {
         acquireWakeLock();
         recoverAfterBackground();
+        // Returning to the app: drop the PiP window (exit needs no gesture).
+        if (document.pictureInPictureElement) {
+          try { document.exitPictureInPicture(); } catch { /* ignore */ }
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('voxroom-enter-pip', enterKeepAlivePiP);
     acquireWakeLock();
 
     // ---- Cleanup ----
@@ -1235,7 +1280,7 @@ export default function useRoom(token) {
       // Clear screen audio players
       screenAudioPlayersRef.current = {};
 
-      // Android keepalive <audio> element teardown — remove before the
+      // Android keepalive <video> element teardown — remove before the
       // context it plays from closes.
       if (keepAliveElRef.current) {
         try { keepAliveElRef.current.remove(); } catch { /* ignore */ }
@@ -1291,6 +1336,7 @@ export default function useRoom(token) {
 
       // Mobile background-survival teardown
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('voxroom-enter-pip', enterKeepAlivePiP);
       if (wakeLock) {
         try { wakeLock.release(); } catch { /* ignore */ }
         wakeLock = null;
@@ -1302,6 +1348,7 @@ export default function useRoom(token) {
           navigator.mediaSession.setActionHandler('play', null);
           navigator.mediaSession.setActionHandler('pause', null);
           navigator.mediaSession.setActionHandler('stop', null);
+          navigator.mediaSession.setActionHandler('enterpictureinpicture', null);
         }
       } catch { /* ignore */ }
       micGraphRef.current = null;
