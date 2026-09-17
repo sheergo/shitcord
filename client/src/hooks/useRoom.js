@@ -101,58 +101,6 @@ export default function useRoom(token) {
 
   useEffect(() => {
     let cancelled = false;
-    let diagDecodeErrs = 0; // TEMP-DIAG: decode error counter
-
-    // TEMP-DIAG (?bgdiag=1): mobile background probe. Samples visibility,
-    // AudioContext states, worklet post rate, packets sent, and max frame
-    // RMS every second into an on-screen panel. Tells us which layer dies
-    // when the PWA is backgrounded. Remove this block after diagnosis.
-    // Armed via ?bgdiag=1 (or =0 to disarm) and persisted so the installed
-    // PWA (which always opens at /) inherits the flag.
-    const bgDiagParam = new URLSearchParams(window.location.search).get('bgdiag');
-    const bgDiag = bgDiagParam
-      ? (localStorage.setItem('voxroom_bgdiag', bgDiagParam), true)
-      : localStorage.getItem('voxroom_bgdiag') === '1';
-    const bgEvents = []; // event log lines with relative seconds
-    let bgPosts = 0; // worklet frames posted this sample window
-    let bgSent = 0; // audio packets sent this sample window
-    let bgRmsMax = 0; // loudest frame RMS this sample window
-    let bgDiv = null;
-    let bgDiagInterval = null;
-    const bgStart = performance.now();
-
-    const bgLog = (line) => {
-      if (!bgDiag) return;
-      bgEvents.push(`${((performance.now() - bgStart) / 1000).toFixed(1)}s ${line}`);
-      if (bgEvents.length > 3000) bgEvents.shift();
-    };
-
-    const bgTrackState = () => {
-      const s = localStreamRef.current;
-      if (!s) return 'none';
-      const t = s.getAudioTracks()[0];
-      return t ? `muted=${t.muted} ready=${t.readyState}` : 'no-track';
-    };
-
-    const bgAttachTrack = (stream) => {
-      if (!bgDiag) return;
-      stream.getAudioTracks().forEach((t) => {
-        t.addEventListener('mute', () => bgLog('track: mute'));
-        t.addEventListener('unmute', () => bgLog('track: unmute'));
-        t.addEventListener('ended', () => bgLog('track: ended'));
-      });
-    };
-
-    if (bgDiag) {
-      bgDiv = document.createElement('div');
-      bgDiv.style.cssText =
-        'position:fixed;top:0;left:0;z-index:99999;max-width:96vw;max-height:85vh;overflow:auto;' +
-        'background:rgba(0,0,0,0.88);color:#0f0;font:10px/1.4 monospace;padding:8px;white-space:pre-wrap;';
-      document.body.appendChild(bgDiv);
-      bgLog('bgdiag enabled');
-      document.addEventListener('visibilitychange', () =>
-        bgLog(`visibility -> ${document.visibilityState}`));
-    }
 
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -249,19 +197,11 @@ export default function useRoom(token) {
         if (computeUserGain(from) === 0) return;
 
         try {
-          const dT0 = performance.now();
           // Decode with THIS speaker's dedicated decoder — a shared decoder
           // corrupts Opus state when streams interleave (3+ person crackle).
           const pcm = decodeUserOpus(from, opusPacket);
           if (pcm) playAudioBinary(from, pcm);
-          const dMs = performance.now() - dT0;
-          if (dMs > 50) console.warn(`[DIAG] TASK voice-decode ${dMs.toFixed(0)}ms from=${from}`);
         } catch (err) {
-          // TEMP-DIAG: log decode failures (throttled)
-          diagDecodeErrs++;
-          if (diagDecodeErrs <= 10 || diagDecodeErrs % 100 === 0) {
-            console.warn(`[DIAG] DECODE-ERR #${diagDecodeErrs} from=${from}: ${err && err.message ? err.message : err}`);
-          }
           // Decode failed — synthesize concealment frame (per-speaker PLC)
           try {
             const concealed = concealUserLoss(from);
@@ -564,8 +504,7 @@ export default function useRoom(token) {
       }
     };
 
-    ws.onclose = (e) => {
-      bgLog(`ws close code=${e ? e.code : '?'}`);
+    ws.onclose = () => {
       if (!cancelled) {
         setConnectionState('disconnected');
       }
@@ -596,16 +535,9 @@ export default function useRoom(token) {
         });
         if (cancelled) return;
         localStreamRef.current = stream;
-        bgAttachTrack(stream);
-        bgLog('mic stream acquired');
 
         const audioCtx = new AudioContext({ sampleRate: 48000 });
         audioContextRef.current = audioCtx;
-        if (bgDiag) {
-          audioCtx.addEventListener('statechange', () =>
-            bgLog(`capture ctx -> ${audioCtx.state}`));
-          bgLog(`capture ctx created: ${audioCtx.state}`);
-        }
 
         // Unlock playback now that Chrome treats this page as actively
         // capturing (autoplay exception) — a resume that failed before the
@@ -651,7 +583,6 @@ export default function useRoom(token) {
         // streamType: 0 = mic, 1 = screen audio.
         function sendAudioPacket(opusPacket, streamType) {
           if (ws.readyState !== WebSocket.OPEN) return;
-          if (bgDiag) bgSent++;
           const src = new Uint8Array(opusPacket);
           const out = new Uint8Array(1 + src.length);
           out[0] = streamType;
@@ -661,41 +592,17 @@ export default function useRoom(token) {
 
         // The worklet posts full 960-sample Float32Array frames.
         // Encode each into an Opus packet and send via WebSocket.
-        // TEMP-DIAG: log stalls between worklet posts (sender-side burstiness)
-        // Throttled to 1 log/s — console spam in devtools is itself a load.
-        let diagLastPost = performance.now();
-        let diagGapCount = 0;
-        let diagGapMax = 0;
-        let diagGapLogAt = 0;
         workletNode.port.onmessage = (event) => {
-          const nowTs = performance.now();
-          const gap = nowTs - diagLastPost;
-          diagLastPost = nowTs;
-          if (gap > 25) {
-            diagGapCount++;
-            if (gap > diagGapMax) diagGapMax = gap;
-            if (nowTs - diagGapLogAt > 1000) {
-              console.warn(`[DIAG] CAPTURE-GAP x${diagGapCount} in 1s (max ${diagGapMax.toFixed(0)}ms; avg post interval ${(1000 / Math.max(diagGapCount, 1)).toFixed(0)}ms when stalled)`);
-              diagGapCount = 0;
-              diagGapMax = 0;
-              diagGapLogAt = nowTs;
-            }
-          }
           if (cancelled) return;
           if (isMutedRef.current || isDeafenedRef.current) return;
-          if (bgDiag) bgPosts++;
 
           try {
-            const dT0 = performance.now();
             const pcm = denoiseFrame(event.data);
             const rms = computeRms(pcm);
-            if (bgDiag && rms > bgRmsMax) bgRmsMax = rms;
             localLevelRef.current = rms;
             audioLevelsRef.current[nicknameRef.current] = rms;
             const opusPacket = encodeOpus(pcm);
             sendAudioPacket(opusPacket, 0);
-            const dMs = performance.now() - dT0;
-            if (dMs > 50) console.warn(`[DIAG] TASK capture-encode ${dMs.toFixed(0)}ms`);
           } catch {
             // Opus encode failed — skip this frame
           }
@@ -784,86 +691,6 @@ export default function useRoom(token) {
       }
     }, 5000);
 
-    // TEMP-DIAG (?bgdiag=1): 1s sampler — which layer dies in background?
-    if (bgDiag) {
-      bgDiagInterval = setInterval(() => {
-        const capCtx = audioContextRef.current;
-        const playCtx = playbackCtxRef.current;
-        bgLog(
-          `vis=${document.visibilityState} capCtx=${capCtx ? capCtx.state : '-'} ` +
-          `playCtx=${playCtx ? playCtx.state : '-'} ` +
-          `el=${keepAliveElRef.current ? (keepAliveElRef.current.paused ? 'paused' : 'playing') : '-'} ` +
-          `posts=${bgPosts} sent=${bgSent} ` +
-          `rmsMax=${bgRmsMax.toFixed(4)} track[${bgTrackState()}] ws=${ws.readyState}`,
-        );
-        bgPosts = 0;
-        bgSent = 0;
-        bgRmsMax = 0;
-        if (bgDiv) {
-          bgDiv.textContent =
-            `BG-DIAG — 1 sample/s, newest last (posts=worklet frames/s, ` +
-            `sent=packets/s, rmsMax=louder=real mic audio)\n` +
-            `${'-'.repeat(80)}\n` +
-            bgEvents.slice(-600).join('\n');
-        }
-      }, 1000);
-    }
-
-    // TEMP-DIAG: main-thread responsiveness + per-player queue state
-    let diagClockStart = null;
-    let diagCapStart = null;
-    let diagLastTick = performance.now();
-    const diagLagInterval = setInterval(() => {
-      const nowTs = performance.now();
-      const lag = nowTs - diagLastTick - 200;
-      if (lag > 25) console.warn(`[DIAG] LOOP-LAG ${lag.toFixed(0)}ms (main thread blocked)`);
-      diagLastTick = nowTs;
-    }, 200);
-
-    // TEMP-DIAG: Long Tasks API — every main-thread task >100ms is the
-    // direct cause of the audio buffer underruns (crackle). Logs them all.
-    let longTaskObserver = null;
-    if (typeof PerformanceObserver !== 'undefined') {
-      try {
-        longTaskObserver = new PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) {
-            console.warn(`[DIAG] LONGTASK ${Math.round(entry.duration)}ms`);
-          }
-        });
-        longTaskObserver.observe({ entryTypes: ['longtask'] });
-      } catch {
-        // unsupported browser — ignore
-      }
-    }
-
-    const diagStateInterval = setInterval(() => {
-      const ctx = playbackCtxRef.current;
-      if (!ctx) return;
-      const nowS = ctx.currentTime;
-      // TEMP-DIAG: audio clock vs wall clock. Ratio < 1 = audio clock running slow.
-      if (!diagClockStart) {
-        diagClockStart = { wall: performance.now(), ctx: nowS };
-      }
-      const wallElapsedS = (performance.now() - diagClockStart.wall) / 1000;
-      const ctxElapsedS = nowS - diagClockStart.ctx;
-      const clockRatio = wallElapsedS > 1 ? ctxElapsedS / wallElapsedS : null;
-      // TEMP-DIAG: capture context clock ratio too (worklet runs on this clock)
-      const capCtx = audioContextRef.current;
-      let capRatio = null;
-      if (capCtx && capCtx.state === 'running') {
-        if (!diagCapStart) {
-          diagCapStart = { wall: performance.now(), ctx: capCtx.currentTime };
-        }
-        const capWall = (performance.now() - diagCapStart.wall) / 1000;
-        const capCtxS = capCtx.currentTime - diagCapStart.ctx;
-        if (capWall > 1) capRatio = capCtxS / capWall;
-      }
-      const rows = Object.entries(audioPlayersRef.current)
-        .map(([n, p]) => `${n}:q=${p.queue.length},lead=${Math.round((p.nextStartTime - nowS) * 1000)}ms${p.drops ? `,drops=${p.drops}` : ''}`)
-        .join(' | ');
-      if (rows) console.log(`[DIAG] STATE ${rows}${clockRatio ? ` | playClock=${clockRatio.toFixed(3)}` : ''}${capRatio ? ` capClock=${capRatio.toFixed(3)}` : ''}`);
-    }, 2000);
-
     // ---- Audio playback (shared AudioContext, paced jitter buffer) ----
     // Lazy-init one shared playback AudioContext for all remote users.
     // One clock → zero clock-drift between users.
@@ -888,7 +715,7 @@ export default function useRoom(token) {
         // (autoplay policy). Sticky activation from the join click usually
         // lets this resume immediately; if not, recoverAfterBackground
         // resumes it on the next visibility change.
-        ctx.resume().catch((err) => bgLog(`playback resume rejected: ${err && err.name}`));
+        ctx.resume().catch(() => { /* retried on visibilitychange */ });
 
         if (isAndroidRef.current) {
           // Route playback through a real <video> element. Chrome on
@@ -938,11 +765,6 @@ export default function useRoom(token) {
             'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
           el.play().catch(() => { /* retried on visibilitychange */ });
           keepAliveElRef.current = el;
-          if (bgDiag) {
-            el.addEventListener('enterpictureinpicture', () => bgLog('pip: entered'));
-            el.addEventListener('leavepictureinpicture', () => bgLog('pip: left'));
-            bgLog('keepalive <video> element created');
-          }
           // Notification-shade media controls can also drop us into PiP
           // (the handler runs with user activation from browser UI).
           if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
@@ -950,10 +772,6 @@ export default function useRoom(token) {
               enterKeepAlivePiP();
             });
           }
-        }
-        if (bgDiag) {
-          ctx.addEventListener('statechange', () => bgLog(`playback ctx -> ${ctx.state}`));
-          bgLog(`playback ctx created: ${ctx.state}`);
         }
       }
       return playbackCtxRef.current;
@@ -977,15 +795,11 @@ export default function useRoom(token) {
     function unlockPlayback() {
       const ctx = playbackCtxRef.current;
       if (ctx && ctx.state === 'suspended') {
-        ctx.resume()
-          .then(() => bgLog('unlock: playback resume ok'))
-          .catch((err) => bgLog(`unlock: playback resume rejected: ${err && err.name}`));
+        ctx.resume().catch(() => { /* ignore */ });
       }
       const el = keepAliveElRef.current;
       if (el && el.paused) {
-        el.play()
-          .then(() => bgLog('unlock: keepalive play ok'))
-          .catch((err) => bgLog(`unlock: keepalive play rejected: ${err && err.name}`));
+        el.play().catch(() => { /* ignore */ });
       }
     }
 
@@ -995,9 +809,7 @@ export default function useRoom(token) {
     function enterKeepAlivePiP() {
       const el = keepAliveElRef.current;
       if (!el || document.pictureInPictureElement) return;
-      el.requestPictureInPicture()
-        .then(() => bgLog('pip: enter ok'))
-        .catch((err) => bgLog(`pip: enter rejected: ${err && err.name}`));
+      el.requestPictureInPicture().catch(() => { /* requires user gesture */ });
     }
 
     function ensurePlayer(from) {
@@ -1043,25 +855,15 @@ export default function useRoom(token) {
       if (player.nextStartTime > now + MAX_LEAD && player.queue.length > 0) {
         player.queue.shift();
         player.drops++;
-        // Throttled: only log every 50th drop — overflow can persist for a while.
-        if (player.drops % 50 === 0) {
-          console.warn(`[DIAG] DROP ${player.nick}: lead=${Math.round((player.nextStartTime - now) * 1000)}ms > ${MAX_LEAD * 1000}ms, dropped oldest queued chunk (total ${player.drops})`);
-        }
       }
     }
 
     function pumpPlayers() {
       for (const nick of Object.keys(audioPlayersRef.current)) {
-        const dT0 = performance.now();
         pumpPlayer(audioPlayersRef.current[nick]);
-        const dMs = performance.now() - dT0;
-        if (dMs > 50) console.warn(`[DIAG] TASK pump ${dMs.toFixed(0)}ms ${nick}`);
       }
       for (const nick of Object.keys(screenAudioPlayersRef.current)) {
-        const dT0 = performance.now();
         pumpPlayer(screenAudioPlayersRef.current[nick]);
-        const dMs = performance.now() - dT0;
-        if (dMs > 50) console.warn(`[DIAG] TASK pump ${dMs.toFixed(0)}ms ${nick}`);
       }
     }
 
@@ -1131,7 +933,7 @@ export default function useRoom(token) {
       const gain = ctx.createGain();
       gain.gain.value = screenAudioVolumeRef.current;
       connectPlaybackOutput(gain);
-      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0, started: false, drops: 0 }; // TEMP-DIAG: nick for logging
+      screenAudioPlayersRef.current[from] = { nick: `screen:${from}`, gain, queue: [], nextStartTime: 0, started: false, drops: 0 };
       return screenAudioPlayersRef.current[from];
     }
 
@@ -1233,8 +1035,6 @@ export default function useRoom(token) {
             if (cancelled) { newStream.getTracks().forEach((t) => t.stop()); return; }
             stream.getTracks().forEach((t) => t.stop());
             localStreamRef.current = newStream;
-            bgAttachTrack(newStream);
-            bgLog('mic re-acquired after background');
             const graph = micGraphRef.current;
             const ctx = audioContextRef.current;
             if (graph && ctx) {
@@ -1284,16 +1084,8 @@ export default function useRoom(token) {
       // Stop ping interval
       if (pingInterval) clearInterval(pingInterval);
 
-      // TEMP-DIAG cleanup
-      if (bgDiagInterval) clearInterval(bgDiagInterval);
-      if (bgDiv) bgDiv.remove();
-
-      // TEMP-DIAG cleanup
-      if (diagLagInterval) clearInterval(diagLagInterval);
-      if (diagStateInterval) clearInterval(diagStateInterval);
       if (pumpInterval) clearInterval(pumpInterval);
       if (pipDrawInterval) clearInterval(pipDrawInterval);
-      if (longTaskObserver) longTaskObserver.disconnect();
 
       // Stop speaking interval
       if (speakingInterval) clearInterval(speakingInterval);
