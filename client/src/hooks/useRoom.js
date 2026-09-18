@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { initOpus, encodeOpus, ensureUserDecoder, decodeUserOpus, concealUserLoss, freeUserDecoder, freeOpus, initScreenOpus, encodeScreenOpus, freeScreenOpus, initScreenOpusDecoder, decodeScreenOpus, freeScreenOpusDecoder } from '../opus';
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
+import { userColor } from '../utils/userColor';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
@@ -834,7 +835,6 @@ export default function useRoom(token) {
       canvas.height = 160;
       const c2d = canvas.getContext('2d');
       keepAliveCtx2dRef.current = c2d;
-      drawKeepAliveFrame(c2d, 'call alive');
       // The keepalive element plays the rendered stream.
       const el = document.createElement('video');
       el.setAttribute('playsinline', '');
@@ -842,6 +842,11 @@ export default function useRoom(token) {
       // Video-only for now; getPlaybackCtx adds the call audio track to
       // this same stream once the playback graph exists.
       el.srcObject = new MediaStream([...canvas.captureStream(30).getVideoTracks()]);
+      // Paint AFTER capture starts. captureStream only emits on canvas
+      // modification, so a draw made before it can be missed entirely — and
+      // with no frame the element never reaches HAVE_METADATA, which makes
+      // the PiP request fail with InvalidStateError.
+      drawKeepAliveFrame(c2d, 'call alive');
       document.body.appendChild(el);
       // Keep it invisible in the page (not display:none — PiP entry
       // needs a rendered element); it only shows inside the PiP window.
@@ -869,7 +874,18 @@ export default function useRoom(token) {
       if (!isAndroidRef.current) return;
       const el = ensureKeepAliveElement();
       if (!el || document.pictureInPictureElement) return;
-      el.requestPictureInPicture().catch(() => { /* requires user gesture */ });
+      // requestPictureInPicture() rejects with InvalidStateError while the
+      // element is still HAVE_NOTHING — which is the case for the entire
+      // tick in which srcObject is assigned. At mount that is exactly when
+      // the join gesture fires this, so requesting immediately always threw
+      // and got swallowed, which is why PiP only ever appeared via Restore.
+      // loadedmetadata lands a few ms later for a canvas track, so the
+      // transient activation is still live when the request goes through.
+      const request = () => {
+        el.requestPictureInPicture().catch(() => { /* no activation / refused */ });
+      };
+      if (el.readyState >= 1 /* HAVE_METADATA */) request();
+      else el.addEventListener('loadedmetadata', request, { once: true });
     }
 
     function ensurePlayer(from) {
@@ -928,21 +944,22 @@ export default function useRoom(token) {
 
     const pumpInterval = setInterval(pumpPlayers, 10);
 
-    // PiP window: redraw the frame with the current loudest speaker.
-    // Square (160x160) so the PiP window stays small and unobtrusive.
-    function drawKeepAliveFrame(cctx, text) {
+    // PiP window: redraw the frame with the current loudest speaker, drawn
+    // in that speaker's colour. Square (160x160) keeps the window small.
+    function drawKeepAliveFrame(cctx, text, color) {
       cctx.fillStyle = '#101013';
       cctx.fillRect(0, 0, 160, 160);
       cctx.textAlign = 'center';
       cctx.fillStyle = '#9aa0a6';
       cctx.font = 'bold 11px monospace';
       cctx.fillText('💩 SHITCORD', 80, 72);
-      cctx.fillStyle = '#e8e6e3';
+      cctx.fillStyle = color || '#e8e6e3';
       cctx.font = 'bold 15px monospace';
       cctx.fillText(text, 80, 100);
     }
     let pipDrawnText = '';
-    const pipDrawInterval = setInterval(() => {
+    let pipDrawnColor = '';
+    function updateKeepAliveFrame() {
       const cctx = keepAliveCtx2dRef.current;
       if (!cctx) return;
       // Loudest remote voice speaker above a low noise floor.
@@ -960,11 +977,27 @@ export default function useRoom(token) {
         ? `${loudest.slice(0, 13)}…`
         : loudest;
       const text = nick || 'call alive';
-      if (text !== pipDrawnText) {
+      // userColor hashes the full nickname, so it matches the grid/chat.
+      const color = loudest ? userColor(loudest) : '#e8e6e3';
+      if (text !== pipDrawnText || color !== pipDrawnColor) {
         pipDrawnText = text;
-        drawKeepAliveFrame(cctx, text);
+        pipDrawnColor = color;
+        drawKeepAliveFrame(cctx, text, color);
       }
-    }, 500);
+    }
+    // Foreground refresh. Android throttles timers hard once the app is
+    // hidden — which is exactly when the PiP window is on screen — so a timer
+    // alone freezes the frame on whatever was last drawn. The audio path
+    // drives the same update (see maybeUpdateKeepAliveFrame), and packets
+    // keep arriving in the background because staying alive is the point.
+    const pipDrawInterval = setInterval(updateKeepAliveFrame, 500);
+    let lastPipDraw = 0;
+    function maybeUpdateKeepAliveFrame() {
+      const now = Date.now();
+      if (now - lastPipDraw < 500) return;
+      lastPipDraw = now;
+      updateKeepAliveFrame();
+    }
 
     function playAudioBinary(from, float32) {
       if (cancelled) return;
@@ -976,6 +1009,8 @@ export default function useRoom(token) {
         buffer.getChannelData(0).set(float32);
 
         audioLevelsRef.current[from] = computeRms(float32);
+        // Keep the PiP frame live while hidden — the interval can't.
+        maybeUpdateKeepAliveFrame();
 
         while (player.queue.length >= MAX_QUEUE) player.queue.shift();
         player.queue.push(buffer);
