@@ -20,6 +20,9 @@ export default function useRoom(token) {
   const [localMicLevel, setLocalMicLevel] = useState(0);
   const [voiceStats, setVoiceStats] = useState({ packets: 0, kbps: 0, totalMB: 0 });
   const [screenStats, setScreenStats] = useState({ packets: 0, fps: 0, kbps: 0, totalMB: 0 });
+  // Android only: whether the keepalive PiP window is currently up. Drives
+  // the "the floating window keeps your call alive" banner when it isn't.
+  const [pipActive, setPipActive] = useState(false);
   const latencyRef = useRef(null);
 
   const wsRef = useRef(null);
@@ -102,6 +105,18 @@ export default function useRoom(token) {
 
   useEffect(() => {
     let cancelled = false;
+
+    // Android: build the keepalive element and enter PiP right now, while
+    // the join tap's user activation is still valid. PiP entry requires a
+    // gesture, and everything below (mic request, socket, first audio) is
+    // async — by the time the element used to be built the activation had
+    // long expired, which is why this had to be a manual button.
+    // The element is created with a video-only canvas track here; the call
+    // audio is added to the same element later (see getPlaybackCtx).
+    if (isAndroidRef.current) {
+      ensureKeepAliveElement();
+      enterKeepAlivePiP();
+    }
 
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -733,12 +748,11 @@ export default function useRoom(token) {
         ctx.resume().catch(() => { /* retried on visibilitychange */ });
 
         if (isAndroidRef.current) {
-          // Route playback through a real <video> element. Chrome on
-          // Android exempts media-element playback from background
-          // suspension and treats the page as an active media session.
-          // The video track lets the element enter picture-in-picture,
-          // which keeps mic capture alive while the screen is locked
-          // (hidden-tab capture is otherwise blocked by Chrome).
+          // Route playback through the keepalive <video> element (built at
+          // mount, and already in picture-in-picture). Chrome on Android
+          // exempts media-element playback from background suspension and
+          // treats the page as an active media session; the element being
+          // PiP'd is what keeps mic capture alive once the app is hidden.
           const dest = ctx.createMediaStreamDestination();
           mediaDestRef.current = dest;
           // Chromium quirk: a MediaStreamDestination's track doesn't
@@ -755,31 +769,19 @@ export default function useRoom(token) {
           mediaTapRef.current = ctx.createGain();
           mediaTapRef.current.gain.value = 0;
           mediaTapRef.current.connect(ctx.destination);
-          // Static canvas frame → video track so the PiP window has
-          // something to show (audio-only streams render a black window).
-          const canvas = document.createElement('canvas');
-          canvas.width = 160;
-          canvas.height = 90;
-          const c2d = canvas.getContext('2d');
-          keepAliveCtx2dRef.current = c2d;
-          pipDrawnText = 'call alive';
-          drawKeepAliveFrame(c2d, pipDrawnText);
-          const pipStream = new MediaStream([
-            ...dest.stream.getAudioTracks(),
-            ...canvas.captureStream(30).getVideoTracks(),
-          ]);
-          // The keepalive element plays the rendered stream.
-          const el = document.createElement('video');
-          el.setAttribute('playsinline', '');
-          el.autoplay = true;
-          el.srcObject = pipStream;
-          document.body.appendChild(el);
-          // Keep it invisible in the page (not display:none — PiP entry
-          // needs a rendered element); it only shows inside the PiP window.
-          el.style.cssText =
-            'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
-          el.play().catch(() => { /* retried on visibilitychange */ });
-          keepAliveElRef.current = el;
+          // Add the call audio to the element's existing stream. Reassigning
+          // srcObject would tear the media element down and drop it out of
+          // picture-in-picture; adding a track to the live MediaStream
+          // leaves PiP untouched.
+          const el = ensureKeepAliveElement();
+          const audioTrack = dest.stream.getAudioTracks()[0];
+          const attached = el && el.srcObject ? el.srcObject.getAudioTracks() : null;
+          if (audioTrack && attached && !attached.includes(audioTrack)) {
+            el.srcObject.addTrack(audioTrack);
+          }
+          // Adding an audio track can re-trigger the autoplay block on an
+          // element that had been playing as effectively-muted; nudge it.
+          if (el && el.paused) el.play().catch(() => { /* retried on visibilitychange */ });
           // Notification-shade media controls can also drop us into PiP
           // (the handler runs with user activation from browser UI).
           if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
@@ -818,11 +820,54 @@ export default function useRoom(token) {
       }
     }
 
+    // Build the keepalive <video> element and its square canvas video track.
+    // Called as early as possible on Android (room mount) so PiP can be
+    // entered while the join tap's user activation is still valid.
+    // Idempotent — returns the existing element if already built.
+    function ensureKeepAliveElement() {
+      if (!isAndroidRef.current || keepAliveElRef.current) return keepAliveElRef.current;
+      // Square frame: the PiP window takes its shape from the video's
+      // aspect ratio, so a 1:1 canvas gives a smaller, less intrusive
+      // window than the 16:9 one did.
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 160;
+      const c2d = canvas.getContext('2d');
+      keepAliveCtx2dRef.current = c2d;
+      drawKeepAliveFrame(c2d, 'call alive');
+      // The keepalive element plays the rendered stream.
+      const el = document.createElement('video');
+      el.setAttribute('playsinline', '');
+      el.autoplay = true;
+      // Video-only for now; getPlaybackCtx adds the call audio track to
+      // this same stream once the playback graph exists.
+      el.srcObject = new MediaStream([...canvas.captureStream(30).getVideoTracks()]);
+      document.body.appendChild(el);
+      // Keep it invisible in the page (not display:none — PiP entry
+      // needs a rendered element); it only shows inside the PiP window.
+      el.style.cssText =
+        'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+      el.play().catch(() => { /* retried on visibilitychange */ });
+      keepAliveElRef.current = el;
+      // Track PiP state for the UI. The user swiping the window away
+      // silently drops background protection — that's what the banner
+      // needs to warn about, so it has to be observable.
+      el.addEventListener('enterpictureinpicture', () => {
+        if (!cancelled) setPipActive(true);
+      });
+      el.addEventListener('leavepictureinpicture', () => {
+        if (!cancelled) setPipActive(false);
+      });
+      return el;
+    }
+
     // Enter picture-in-picture for the keepalive video. Requires a user
-    // gesture, so it's driven by the banner button (CustomEvent) or the
-    // notification-shade media control — never called blindly on hide.
+    // gesture: called once at join (while the join tap's activation is
+    // live), then only on explicit re-entry via the banner button
+    // (CustomEvent) or the notification-shade media control.
     function enterKeepAlivePiP() {
-      const el = keepAliveElRef.current;
+      if (!isAndroidRef.current) return;
+      const el = ensureKeepAliveElement();
       if (!el || document.pictureInPictureElement) return;
       el.requestPictureInPicture().catch(() => { /* requires user gesture */ });
     }
@@ -884,16 +929,17 @@ export default function useRoom(token) {
     const pumpInterval = setInterval(pumpPlayers, 10);
 
     // PiP window: redraw the frame with the current loudest speaker.
+    // Square (160x160) so the PiP window stays small and unobtrusive.
     function drawKeepAliveFrame(cctx, text) {
       cctx.fillStyle = '#101013';
-      cctx.fillRect(0, 0, 160, 90);
+      cctx.fillRect(0, 0, 160, 160);
       cctx.textAlign = 'center';
       cctx.fillStyle = '#9aa0a6';
-      cctx.font = 'bold 9px monospace';
-      cctx.fillText('💩 SHITCORD', 80, 16);
+      cctx.font = 'bold 11px monospace';
+      cctx.fillText('💩 SHITCORD', 80, 72);
       cctx.fillStyle = '#e8e6e3';
-      cctx.font = 'bold 13px monospace';
-      cctx.fillText(text, 80, 50);
+      cctx.font = 'bold 15px monospace';
+      cctx.fillText(text, 80, 100);
     }
     let pipDrawnText = '';
     const pipDrawInterval = setInterval(() => {
@@ -1075,10 +1121,10 @@ export default function useRoom(token) {
       if (document.visibilityState === 'visible') {
         acquireWakeLock();
         recoverAfterBackground();
-        // Returning to the app: drop the PiP window (exit needs no gesture).
-        if (document.pictureInPictureElement) {
-          try { document.exitPictureInPicture(); } catch { /* ignore */ }
-        }
+        // Deliberately NOT exiting PiP on return to the app. Re-entering
+        // needs a fresh user gesture, so dropping the window here would
+        // mean the next backgrounding silently loses the mic — the exact
+        // thing this feature exists to prevent.
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1490,6 +1536,7 @@ export default function useRoom(token) {
     setScreenAudioVolume,
     audioLevels,
     localMicLevel,
+    pipActive,
     voiceStats,
     screenStats,
     screenCodec: screenCodecRef.current,

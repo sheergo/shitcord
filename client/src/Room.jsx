@@ -17,7 +17,7 @@ export default function Room({ token, onLeave }) {
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     getUserVolume, setScreenAudioVolume, audioLevels, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
-    sendJson, setChatHandler,
+    sendJson, setChatHandler, pipActive,
   } = useRoom(token);
 
   const chat = useChat({ sendJson, setChatHandler, token });
@@ -84,19 +84,18 @@ export default function Room({ token, onLeave }) {
 
   const [showStats, setShowStats] = useState(false);
 
-  // One-time warning: mobile browsers pause calls when the tab is hidden.
+  // One-time warning for platforms without PiP: mobile browsers pause calls
+  // when the tab is hidden, and there is no escape hatch there.
   const [showBgWarning, setShowBgWarning] = useState(false);
   // Android can keep the call alive in background via picture-in-picture.
   const canKeepAlivePiP =
     /android/i.test(navigator.userAgent) && document.pictureInPictureEnabled;
   const bgWarnedRef = useRef(false);
+  // Dismissing the banner shouldn't make it nag; a fresh PiP entry resets
+  // this so a later dismissal warns again.
+  const [bgDismissed, setBgDismissed] = useState(false);
   useEffect(() => {
-    // Android + PiP: show the banner proactively once the room connects,
-    // so the keep-call-alive button is available before locking the screen.
-    if (canKeepAlivePiP && connectionState === 'connected') {
-      setShowBgWarning(true);
-      return;
-    }
+    if (canKeepAlivePiP) return; // PiP platforms are handled below
     // Other mobile: warn once after the first hide while in the room.
     // (Hiding while still connecting never rendered the banner before.)
     if (connectionState !== 'connected') return;
@@ -109,6 +108,15 @@ export default function Room({ token, onLeave }) {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [canKeepAlivePiP, connectionState]);
+  useEffect(() => {
+    if (pipActive) setBgDismissed(false);
+  }, [pipActive]);
+  // PiP platforms: the keepalive window is entered automatically at join,
+  // so the only time to speak up is when it isn't up — the user swiped it
+  // away, or auto-entry was refused for lack of a gesture.
+  const showPipWarning =
+    canKeepAlivePiP && connectionState === 'connected' && !pipActive;
+  const showBanner = !bgDismissed && (showPipWarning || showBgWarning);
 
   if (connectionState === 'connecting') {
     return (
@@ -154,29 +162,26 @@ export default function Room({ token, onLeave }) {
 
   return (
     <div className="flex flex-col h-full bg-ink">
-      {showBgWarning && (
+      {showBanner && (
         <div className="flex items-center justify-between gap-3 bg-blaze text-ink border-b-4 border-line px-4 py-2">
           <p className="text-xs sm:text-sm font-bold uppercase tracking-wide leading-snug">
-            ⚠️ Mobile browsers pause your mic &amp; audio when this app is in the
-            background —{' '}
-            {canKeepAlivePiP
-              ? 'tap 📌 Keep call alive, then lock the screen.'
-              : 'keep this tab open.'}{' '}
-            The screen stays awake during calls.
+            {showPipWarning
+              ? '⚠️ The floating window is what keeps your mic alive in the background — restore it and the call survives leaving the app.'
+              : '⚠️ Mobile browsers pause your mic & audio when this app is in the background — keep this tab open.'}
           </p>
           <div className="flex items-center gap-2 shrink-0">
-            {canKeepAlivePiP && (
+            {showPipWarning && (
               <button
                 onClick={() =>
                   document.dispatchEvent(new CustomEvent('voxroom-enter-pip'))
                 }
                 className="px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
               >
-                📌 Keep call alive
+                📌 Restore
               </button>
             )}
             <button
-              onClick={() => setShowBgWarning(false)}
+              onClick={() => { setShowBgWarning(false); setBgDismissed(true); }}
               className="shrink-0 w-9 h-9 flex items-center justify-center bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
               aria-label="Dismiss"
             >
