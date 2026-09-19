@@ -1072,7 +1072,9 @@ git commit -m "feat(client): deep link notification taps into the DM thread"
 
 - [ ] **Step 1: Stop Cloudflare and the browser caching `sw.js`**
 
-In `nginx/nginx.conf`, add this as a **sibling** of the existing `location /` block, immediately before it. Do NOT nest it inside `location /` — location blocks cannot nest, and doing so is an nginx parse error. Placement order is irrelevant: `=` matches before any prefix location.
+In `nginx/nginx.conf`, add this as a **sibling** of the existing `location /` block, immediately before it. Placement order is irrelevant: `=` matches before any prefix location.
+
+Keep it a sibling rather than nesting it inside `location /`. Nesting is *legal* in nginx — it rejects only four cases: a parent that is exact-match (`location =`) or named (`@name`), a named child, or a child URI outside the parent's prefix. None of those apply to `/sw.js` under `/`. The real reason to avoid nesting here is inheritance: a nested block would inherit `location /`'s `try_files $uri /index.html;`, so a **missing `sw.js` would be answered with `index.html` as a 200 `text/html`**. The browser would then try to install HTML as a service worker script and fail with a MIME/syntax error instead of getting an honest 404. As a sibling it has no `try_files`, so the static handler returns a clean 404.
 
 ```nginx
     location = /sw.js {
