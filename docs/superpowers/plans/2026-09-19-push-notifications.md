@@ -783,7 +783,7 @@ git commit -m "feat(client): push-only service worker"
 
 **Interfaces:**
 - Consumes: `GET /api/push/key`, `POST /api/push/subscribe` (Task 3); the worker registration (Task 5).
-- Produces: `pushSupport()` → `'ready' | 'ios-install' | 'unsupported' | 'denied'`; `enablePush(token)` → `Promise<boolean>`; `syncExistingSubscription(token)` → `Promise<void>`.
+- Produces: `pushSupport()` → `'ready' | 'ios-install' | 'unsupported' | 'denied'`; `enablePush(token)` → `Promise<boolean>`; `syncExistingSubscription(token)` → `Promise<boolean>` (true when a live subscription exists).
 
 **No `useRoom.js` change is needed.** `Room.jsx` already receives `token` as a prop from `App.jsx`. Do not read `localStorage` inside `client/src/push.js` — keep it a pure function of its arguments.
 
@@ -810,7 +810,14 @@ export function isStandalone() {
 
 // What the UI can offer this visitor.
 export function pushSupport() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+  // Guard all three globals, not just the two feature flags. Firefox keeps
+  // `PushManager` while dropping the `Notification` global when web
+  // notifications are disabled at browser level, so reading
+  // `Notification.permission` below would be a ReferenceError — thrown during
+  // Room's render, and there is no error boundary in this app.
+  if (!('serviceWorker' in navigator)
+      || !('PushManager' in window)
+      || !('Notification' in window)) {
     // iOS can never push from a Safari tab — it needs the installed PWA.
     if (isIos() && !isStandalone()) return 'ios-install';
     return 'unsupported';
@@ -844,17 +851,23 @@ export async function enablePush(token) {
 // Called on every launch: if a subscription already exists it is re-POSTed,
 // which re-syncs the server after the browser rotates an endpoint. Upsert on
 // the server makes this idempotent.
+// Returns whether the browser actually holds a live subscription — the UI
+// gates its control on that, NOT on Notification.permission, because a
+// permission grant can exist with no subscription behind it (a failed enable
+// burns the one-shot grant) and gating on permission would hide the control
+// permanently with no way back.
 export async function syncExistingSubscription(token) {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  if (Notification.permission !== 'granted') return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.getSubscription();
-  if (!subscription) return;
+  if (!subscription) return false;
   await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(subscription.toJSON()),
   });
+  return true;
 }
 ```
 
@@ -873,30 +886,46 @@ Inside the component, beside the existing `showStats` state:
 ```js
   const [pushState, setPushState] = useState(() => pushSupport());
   const [pushBusy, setPushBusy] = useState(false);
+  // Whether the browser actually holds a subscription. The control is gated on
+  // THIS, not on Notification.permission: a granted permission with nothing
+  // behind it (a failed enable — e.g. the server has no VAPID key configured
+  // yet) must leave the control on screen, because the grant is one-shot and
+  // gating on permission would hide the control permanently.
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   // Blocked and "install first" both need to say something; a working prompt
   // needs no banner.
   const [showPushHint, setShowPushHint] = useState(() => pushSupport() === 'denied');
   useEffect(() => {
-    if (pushState === 'ready') syncExistingSubscription(token).catch(() => {});
+    if (pushState !== 'ready') return;
+    syncExistingSubscription(token).then(setPushSubscribed).catch(() => {});
   }, [pushState, token]);
+
+  // Re-derive support state after a tap, so an in-session denial shows its
+  // banner at once rather than only after a reload.
+  const refreshPushState = useCallback(() => {
+    const next = pushSupport();
+    setPushState(next);
+    setShowPushHint(next === 'denied');
+  }, []);
 
   const handleEnablePush = useCallback(async () => {
     setPushBusy(true);
     try {
       const ok = await enablePush(token);
-      if (ok) setPushState('ready');
+      setPushSubscribed(ok);
     } catch {
       // Leave the control in place; the user can retry.
     } finally {
+      refreshPushState();
       setPushBusy(false);
     }
-  }, [token]);
+  }, [token, refreshPushState]);
 ```
 
 Then in the top bar, beside the 📊 Stats button — all three states from `pushSupport()` are handled, so no state silently renders nothing:
 
 ```jsx
-          {pushState === 'ready' && Notification.permission !== 'granted' && (
+          {pushState === 'ready' && !pushSubscribed && (
             <button
               onClick={handleEnablePush}
               disabled={pushBusy}
@@ -917,7 +946,7 @@ Then in the top bar, beside the 📊 Stats button — all three states from `pus
           )}
 ```
 
-The `Notification.permission !== 'granted'` guard keeps the button from lingering after a successful enable.
+The `!pushSubscribed` guard keeps the button from lingering once a subscription genuinely exists — after a successful enable *or* on launch for a device that already had one — without hiding it when permission was granted but the subscribe failed.
 
 Then, directly below the top bar `</div>`, the hint banner — reusing the app's existing banner shape rather than inventing a new one:
 
