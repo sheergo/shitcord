@@ -326,6 +326,10 @@ async function sendPush(subscription, payload) {
   } catch (err) {
     const status = err && err.statusCode;
     if (status === 404 || status === 410) return 'gone';
+    // Spec §7: "Log and drop". Without this the failure is invisible — a
+    // contract violation here silently disables push for every device, and
+    // Task 8's on-device check cannot tell "not subscribed" from "send failing".
+    console.warn('[push] send failed', status || (err && err.message), subscription.endpoint);
     return 'error';
   }
 }
@@ -558,6 +562,12 @@ describe('dm push', () => {
     const payload = JSON.parse(webPush.sendNotification.mock.calls[0][1]);
     expect(payload.title).toBe(sender.nickname);
     expect(payload.body).toBe('ping');
+    // The subscription must be reshaped to web-push's nested `keys` contract —
+    // a flat DB row throws inside the library before any network I/O, which
+    // the mock cannot catch for us.
+    expect(webPush.sendNotification.mock.calls[0][0]).toEqual({
+      endpoint: 'https://push.example/r', keys: { p256dh: 'k', auth: 'a' },
+    });
     a.ws.close();
   });
 
@@ -625,9 +635,15 @@ function notifyDm(recipientUid, { fromUid, fromNickname, text }) {
 
   const payload = buildDmPayload({ fromNickname, text, fromUid });
   for (const sub of subs) {
-    sendPush(sub, payload).then((result) => {
-      if (result === 'gone') deletePushSubscription(db, sub.endpoint);
-    }).catch(() => { /* sendPush never throws, but never let this escape */ });
+    // Reshape before sending. The table stores flat columns, but web-push
+    // requires a nested `keys` object whenever a payload is present and throws
+    // before any network I/O otherwise — which silently disables push for every
+    // device while the whole mocked suite stays green.
+    sendPush({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
+      .then((result) => {
+        if (result === 'gone') deletePushSubscription(db, sub.endpoint);
+      })
+      .catch(() => { /* sendPush never throws, but never let this escape */ });
   }
 }
 ```

@@ -98,7 +98,18 @@ if (online) return;            // they have a live socket; no push
 `uidToSockets` (index.js:174) already maps one user to many devices, and
 `sendToUid` (index.js:196) already handles fan-out — neither needs changing.
 
-Then, for each subscription row: `webPush.sendNotification(sub, JSON.stringify(payload))`.
+Then, for each subscription row, **reshape it before sending**:
+
+```js
+sendPush({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+```
+
+This reshape is not optional. The table stores `p256dh` and `auth` as flat columns, but
+`web-push` requires a nested `keys` object whenever a payload is present — it throws
+`"To send a message with a payload, the subscription must have 'auth' and 'p256dh' keys."`
+otherwise. Passing the raw row compiles, passes every mocked test, and silently disables push
+entirely: the throw happens before any network I/O and is swallowed by the error handling below.
+Reshape at the call site rather than changing the table, so the stored columns stay flat.
 
 - **Fire-and-forget.** Do not `await` in the `dm-send` handler: a slow push
   service must not delay the sender's `dm-sent` ack. Log rejections.
