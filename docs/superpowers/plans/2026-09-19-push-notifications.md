@@ -215,6 +215,14 @@ describe('configurePush', () => {
     configurePush({ publicKey: 'pub', privateKey: 'priv', subject: 'mailto:x@example.com' });
     expect(webPush.setVapidDetails).toHaveBeenCalledWith('mailto:x@example.com', 'pub', 'priv');
   });
+
+  it('returns false instead of throwing when keys are malformed', () => {
+    // setVapidDetails rejects short keys / non-mailto subjects by throwing.
+    // A throw here would crash server boot on a push misconfiguration.
+    expect(
+      configurePush({ publicKey: 'short', privateKey: 'short', subject: 'not-a-url' })
+    ).toBe(false);
+  });
 });
 
 describe('buildDmPayload', () => {
@@ -276,11 +284,17 @@ const BODY_LIMIT = 120;
 
 let configured = false;
 
-// Returns false when VAPID keys are absent so the server can start (and the
-// test suite can run) without push configured.
+// Returns false when VAPID keys are absent OR malformed, so the server can
+// start (and the test suite can run) without push configured.
+// setVapidDetails validates key lengths and the subject URL and THROWS on bad
+// values — unguarded, a push misconfiguration becomes a boot crash.
 function configurePush({ publicKey, privateKey, subject }) {
   if (!publicKey || !privateKey || !subject) return false;
-  webPush.setVapidDetails(subject, publicKey, privateKey);
+  try {
+    webPush.setVapidDetails(subject, publicKey, privateKey);
+  } catch {
+    return false;
+  }
   configured = true;
   return true;
 }
@@ -322,7 +336,7 @@ module.exports = { configurePush, isConfigured, buildDmPayload, sendPush };
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `cd server && npx jest push.test.js`
-Expected: PASS, 8 tests.
+Expected: PASS, 9 tests.
 
 - [ ] **Step 6: Commit**
 
@@ -405,8 +419,13 @@ Note: `makeUser` is declared later in the file than the `/api/health` block but 
 At the top of `server/index.test.js`, beside the existing env assignments:
 
 ```js
-process.env.VAPID_PUBLIC_KEY = 'test-vapid-public';
-process.env.VAPID_PRIVATE_KEY = 'test-vapid-private';
+// A real generated VAPID keypair (throwaway, test-only — no service depends
+// on it). These must be VALID: setVapidDetails validates key length, so
+// placeholder strings make configurePush return false, `configured` stays
+// false, and sendPush short-circuits to 'error' without ever reaching
+// sendNotification — which silently breaks Task 4's offline-push assertion.
+process.env.VAPID_PUBLIC_KEY = 'BFT5X_fiS6N6kdSBQkZ5b1-nnMigHoc8IqByvWYxpF5sJVrfEAYXtnf2Ss-DF9hxImUUFC50qKlgVUn5mCvmUPQ';
+process.env.VAPID_PRIVATE_KEY = 'zR5zex-JrO7zJR1bnagRNTOa3uD9hMy4cayw1U32DLw';
 process.env.VAPID_SUBJECT = 'mailto:test@example.com';
 ```
 
