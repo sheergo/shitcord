@@ -30,8 +30,15 @@ self.addEventListener('notificationclick', (event) => {
     const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (clientList.length > 0) {
       const client = clientList[0];
-      await client.focus();
-      client.postMessage({ type: 'open-dm', peerUid });
+      // Deliver BEFORE focusing. focus() is best-effort: the spec lets it
+      // reject (non-top-level client; Chromium refuses to surface a
+      // backgrounded/frozen window). With postMessage after the await, a
+      // rejection swallowed the tap entirely — no window surfaced, no DM
+      // opened, no fallback.
+      try {
+        client.postMessage({ type: 'open-dm', peerUid });
+      } catch { /* client went away */ }
+      await client.focus().catch(() => { /* window refused to surface */ });
       return;
     }
     await self.clients.openWindow(target);
