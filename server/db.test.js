@@ -5,6 +5,7 @@ const {
   insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
   markDmDelivered, setRoomWatermark, getRoomWatermark,
   setDmWatermark, getDmWatermarks,
+  upsertPushSubscription, deletePushSubscription, listPushSubscriptions,
 } = require('./db');
 
 function freshDb() {
@@ -141,3 +142,50 @@ function createUserFor(db) {
   const { createUser } = require('./db');
   return createUser(db, { nickname: 'alice', passwordHash: 'x' });
 }
+
+describe('push_subscriptions', () => {
+  it('stores a subscription for a user', () => {
+    const db = freshDb();
+    const { id } = createUser(db, { nickname: 'ana', passwordHash: 'x' });
+    upsertPushSubscription(db, { uid: id, endpoint: 'https://push.example/1', p256dh: 'k', auth: 'a' });
+    const subs = listPushSubscriptions(db, id);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].endpoint).toBe('https://push.example/1');
+  });
+
+  it('upserts on a repeated endpoint instead of duplicating', () => {
+    const db = freshDb();
+    const { id } = createUser(db, { nickname: 'ana', passwordHash: 'x' });
+    upsertPushSubscription(db, { uid: id, endpoint: 'https://push.example/1', p256dh: 'old', auth: 'old' });
+    upsertPushSubscription(db, { uid: id, endpoint: 'https://push.example/1', p256dh: 'new', auth: 'new' });
+    const subs = listPushSubscriptions(db, id);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].p256dh).toBe('new');
+  });
+
+  it('deletes by endpoint', () => {
+    const db = freshDb();
+    const { id } = createUser(db, { nickname: 'ana', passwordHash: 'x' });
+    upsertPushSubscription(db, { uid: id, endpoint: 'https://push.example/1', p256dh: 'k', auth: 'a' });
+    deletePushSubscription(db, 'https://push.example/1');
+    expect(listPushSubscriptions(db, id)).toHaveLength(0);
+  });
+
+  it('keeps subscriptions of other users separate', () => {
+    const db = freshDb();
+    const a = createUser(db, { nickname: 'ana', passwordHash: 'x' });
+    const b = createUser(db, { nickname: 'bob', passwordHash: 'x' });
+    upsertPushSubscription(db, { uid: a.id, endpoint: 'https://push.example/a', p256dh: 'k', auth: 'a' });
+    upsertPushSubscription(db, { uid: b.id, endpoint: 'https://push.example/b', p256dh: 'k', auth: 'a' });
+    expect(listPushSubscriptions(db, a.id)).toHaveLength(1);
+    expect(listPushSubscriptions(db, a.id)[0].endpoint).toBe('https://push.example/a');
+  });
+
+  it('drops a deleted user\'s subscriptions', () => {
+    const db = freshDb();
+    const { id } = createUser(db, { nickname: 'ana', passwordHash: 'x' });
+    upsertPushSubscription(db, { uid: id, endpoint: 'https://push.example/1', p256dh: 'k', auth: 'a' });
+    deleteUser(db, id);
+    expect(listPushSubscriptions(db, id)).toHaveLength(0);
+  });
+});

@@ -41,6 +41,14 @@ function openDb(dbPath) {
       last_msg_id INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (uid, peer_uid)
     );
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      uid         INTEGER NOT NULL,
+      endpoint    TEXT UNIQUE NOT NULL,
+      p256dh      TEXT NOT NULL,
+      auth        TEXT NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
   return db;
 }
@@ -66,6 +74,7 @@ function findUserById(db, id) {
 function deleteUser(db, id) {
   const user = findUserById(db, id);
   if (!user) return null;
+  db.prepare('DELETE FROM push_subscriptions WHERE uid = ?').run(id);
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   return { nickname: user.nickname };
 }
@@ -182,10 +191,27 @@ function getDmWatermarks(db, uid) {
     .all(uid);
 }
 
+function upsertPushSubscription(db, { uid, endpoint, p256dh, auth }) {
+  db.prepare(
+    `INSERT INTO push_subscriptions (uid, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET
+       uid = excluded.uid, p256dh = excluded.p256dh, auth = excluded.auth`
+  ).run(uid, endpoint, p256dh, auth);
+}
+
+function deletePushSubscription(db, endpoint) {
+  db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+}
+
+function listPushSubscriptions(db, uid) {
+  return db.prepare('SELECT * FROM push_subscriptions WHERE uid = ?').all(uid);
+}
+
 module.exports = {
   openDb, createUser, findUserByNickname, findUserById, deleteUser,
   listUsers, createInvite, consumeInvite, listInvites, revokeInvite,
   insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
   markDmDelivered, setRoomWatermark, getRoomWatermark,
   setDmWatermark, getDmWatermarks,
+  upsertPushSubscription, deletePushSubscription, listPushSubscriptions,
 };
