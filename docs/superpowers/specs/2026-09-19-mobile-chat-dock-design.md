@@ -211,7 +211,9 @@ Manual checks, in order of what's most likely to be wrong:
    orange badge increments. Send a DM: only the red one does.
 2. **Both entry paths land on the right tab.** A DM notification tap opens the
    DMs tab on that thread, from both a cold start (`?dm=`) and a warm window
-   (`open-dm` postMessage). A room message opens the room tab.
+   (`open-dm` postMessage). A room message does **not** open the room tab — §9
+   establishes that push is DMs-only, so no notification can refer to a room
+   message; an arriving room message only increments the room badge.
 3. **The strip is fully clickable**, and the chevron is vertically centred at
    several viewport heights.
 4. **Volume** persists across a reload and affects all five sounds — including
