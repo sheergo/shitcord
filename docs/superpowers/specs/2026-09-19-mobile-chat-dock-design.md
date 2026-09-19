@@ -151,9 +151,13 @@ mute/deafen flags.
 ## 9. Tab state
 
 - The dock remembers the last-used tab across close/open, within the session.
-- A **notification tap forces the relevant tab**: a DM opens the DMs tab, a
-  room message opens the room tab. This applies to both deep-link entry paths
-  built earlier — the `?dm=` cold start and the `open-dm` postMessage.
+- A **DM notification tap forces the DMs tab**, overriding the remembered tab,
+  so the tap lands on the conversation it is about. This applies to both
+  deep-link entry paths built earlier — the `?dm=` cold start and the
+  `open-dm` postMessage.
+- There is no room-tab equivalent, and none is needed: push is DMs-only
+  (`2026-09-19-push-notifications-design.md` §2), so no notification can ever
+  refer to a room message.
 - Closing and reopening by hand does **not** override the remembered tab.
 - The dock's **open/collapsed state is not persisted** — a reload starts
   collapsed, matching today's `panelOpen` behaviour.
