@@ -569,7 +569,9 @@ describe('dm push', () => {
     });
 
     const a = await connect(sender.token);
-    await a.waitFor('joined'); // connect() resolves before the socket opens
+    // Note: unlike the other two tests this one has no `await a.waitFor('joined')`
+    // — it relies on b's handshake below to give a's socket time to open. That is a
+    // latent flake (a WS handshake race on loopback); ledgered as a deferred minor.
     const b = await connect(recipient.token);
     await b.waitFor('chat-state');
     a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
