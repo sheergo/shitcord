@@ -638,6 +638,26 @@ In the `dm-send` case, immediately after the existing `sendToUid(peer.id, {...})
 
 Note it deliberately sits before the `dm-sent` reply rather than after: it is synchronous up to the `sendPush` call, so ordering is unaffected, and it reads with the delivery logic.
 
+- [ ] **Step 4b: Log when push is disabled**
+
+The boolean from `configurePush` is currently discarded, so a push misconfiguration is completely silent: the server boots, `GET /api/push/key` returns `null`, and every `sendPush` short-circuits to `'error'` with nothing in the logs. Task 8 verifies VAPID configuration by hand on the VPS and has no server-side signal to check without this.
+
+In `server/index.js`, replace the module-scope `configurePush({...})` call with:
+
+```js
+if (!configurePush({
+  publicKey: process.env.VAPID_PUBLIC_KEY,
+  privateKey: process.env.VAPID_PRIVATE_KEY,
+  subject: process.env.VAPID_SUBJECT,
+})) {
+  // Push is off: no VAPID keys, or they failed validation. The server runs
+  // normally and DMs still deliver over the WebSocket.
+  console.warn('[push] disabled — set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to enable DM notifications');
+}
+```
+
+The test suite sets valid keys, so this stays quiet there. No test is required for a log line.
+
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `cd server && npx jest index.test.js -t "dm push"`
