@@ -204,6 +204,9 @@ beforeEach(() => {
 
 describe('configurePush', () => {
   it('returns false and does not configure when keys are missing', () => {
+    // The beforeEach configured valid keys, which called setVapidDetails —
+    // clear that record before asserting this call did not add another.
+    jest.clearAllMocks();
     expect(configurePush({})).toBe(false);
     expect(webPush.setVapidDetails).not.toHaveBeenCalled();
   });
