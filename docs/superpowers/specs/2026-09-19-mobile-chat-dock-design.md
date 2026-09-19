@@ -171,6 +171,13 @@ just "close") sits beside it, so the chevron's purpose is stated rather than
 inferred. Confirmed with the requester — this is a text label for the existing
 chevron, **not** a second button doing the same job.
 
+**Implementation settled on "close"**, the shorter of the two wordings the
+requester offered. Measured reason: the two-word label wraps to two lines at the
+dock's minimum width, and the one-line form fits the header row without the
+overflow that pushed the control past the viewport edge. The longer form is
+equally acceptable per the section above; it would just need more header width
+than the dock's 260px floor guarantees.
+
 So the two states read:
 
 - **Collapsed strip:** chevron pointing outward, unlabelled, whole strip
