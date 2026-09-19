@@ -548,6 +548,7 @@ describe('dm push', () => {
     });
 
     const a = await connect(sender.token);
+    await a.waitFor('joined'); // connect() resolves before the socket opens
     a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
     await a.waitFor('dm-sent');
 
@@ -568,6 +569,7 @@ describe('dm push', () => {
     });
 
     const a = await connect(sender.token);
+    await a.waitFor('joined'); // connect() resolves before the socket opens
     const b = await connect(recipient.token);
     await b.waitFor('chat-state');
     a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
@@ -589,6 +591,7 @@ describe('dm push', () => {
     webPush.sendNotification.mockRejectedValue({ statusCode: 410 });
 
     const a = await connect(sender.token);
+    await a.waitFor('joined'); // connect() resolves before the socket opens
     a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
     await a.waitFor('dm-sent');
 
