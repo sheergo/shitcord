@@ -18,7 +18,14 @@ export function isStandalone() {
 
 // What the UI can offer this visitor.
 export function pushSupport() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+  // Guard all three globals, not just the two feature flags. Firefox keeps
+  // `PushManager` while dropping the `Notification` global when web
+  // notifications are disabled at browser level, so reading
+  // `Notification.permission` below would be a ReferenceError — thrown during
+  // Room's render, and there is no error boundary in this app.
+  if (!('serviceWorker' in navigator)
+      || !('PushManager' in window)
+      || !('Notification' in window)) {
     // iOS can never push from a Safari tab — it needs the installed PWA.
     if (isIos() && !isStandalone()) return 'ios-install';
     return 'unsupported';
@@ -53,14 +60,15 @@ export async function enablePush(token) {
 // which re-syncs the server after the browser rotates an endpoint. Upsert on
 // the server makes this idempotent.
 export async function syncExistingSubscription(token) {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  if (Notification.permission !== 'granted') return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.getSubscription();
-  if (!subscription) return;
+  if (!subscription) return false;
   await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(subscription.toJSON()),
   });
+  return true;
 }

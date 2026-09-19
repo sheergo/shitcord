@@ -87,24 +87,40 @@ export default function Room({ token, onLeave }) {
 
   const [pushState, setPushState] = useState(() => pushSupport());
   const [pushBusy, setPushBusy] = useState(false);
+  // Whether the browser actually holds a subscription. The control is gated on
+  // THIS, not on Notification.permission: a granted permission with nothing
+  // behind it (a failed enable — e.g. the server has no VAPID key configured
+  // yet) must leave the control on screen, because the grant is one-shot and
+  // gating on permission would hide the control permanently.
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   // Blocked and "install first" both need to say something; a working prompt
   // needs no banner.
   const [showPushHint, setShowPushHint] = useState(() => pushSupport() === 'denied');
   useEffect(() => {
-    if (pushState === 'ready') syncExistingSubscription(token).catch(() => {});
+    if (pushState !== 'ready') return;
+    syncExistingSubscription(token).then(setPushSubscribed).catch(() => {});
   }, [pushState, token]);
+
+  // Re-derive support state after a tap, so an in-session denial shows its
+  // banner at once rather than only after a reload.
+  const refreshPushState = useCallback(() => {
+    const next = pushSupport();
+    setPushState(next);
+    setShowPushHint(next === 'denied');
+  }, []);
 
   const handleEnablePush = useCallback(async () => {
     setPushBusy(true);
     try {
       const ok = await enablePush(token);
-      if (ok) setPushState('ready');
+      setPushSubscribed(ok);
     } catch {
       // Leave the control in place; the user can retry.
     } finally {
+      refreshPushState();
       setPushBusy(false);
     }
-  }, [token]);
+  }, [token, refreshPushState]);
 
   // One-time warning for platforms without PiP: mobile browsers pause calls
   // when the tab is hidden, and there is no escape hatch there.
@@ -225,7 +241,7 @@ export default function Room({ token, onLeave }) {
               ✕ Close stream
             </button>
           )}
-          {pushState === 'ready' && Notification.permission !== 'granted' && (
+          {pushState === 'ready' && !pushSubscribed && (
             <button
               onClick={handleEnablePush}
               disabled={pushBusy}
