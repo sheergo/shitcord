@@ -3,10 +3,8 @@ import { useState, useEffect, useRef } from 'react';
 import ChatMessage from './ChatMessage';
 import { userColor } from '../utils/userColor';
 
-const isMobile = /android|mobi/i.test(navigator.userAgent);
-
 export default function ChatPanel({
-  open, onToggle, threads, unreadByPeer, totalUnread,
+  threads, unreadByPeer,
   participants, activePeer, onOpenThread, onBack, onSend, onStartNewDm, error,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -29,34 +27,8 @@ export default function ChatPanel({
     setText('');
   }
 
-  // Collapsed: slim right-edge tab with the chevron + total unread badge.
-  if (!open) {
-    return (
-      <div className="absolute top-0 bottom-0 right-0 z-40 w-9 bg-ink2 border-l-4 border-line flex flex-col items-center justify-between py-2">
-        <button
-          onClick={onToggle}
-          aria-label="Open messages"
-          className="w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper"
-        >
-          <span>◀</span>
-        </button>
-        {totalUnread > 0 && (
-          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-paper text-[10px] font-bold flex items-center justify-center">
-            {totalUnread > 99 ? '99+' : totalUnread}
-          </span>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div
-      className={
-        isMobile
-          ? 'absolute inset-0 z-40 bg-ink2 border-l-4 border-line flex flex-col'
-          : 'absolute top-0 bottom-0 right-0 z-40 bg-ink2 border-l-4 border-line flex flex-col w-[20%] min-w-[260px] max-w-[340px]'
-      }
-    >
+    <div className="flex-1 min-h-0 flex flex-col">
       {/* Header */}
       <div className="flex items-center gap-2 px-3 py-2 border-b-2 border-line shrink-0">
         {activeThread ? (
@@ -76,9 +48,6 @@ export default function ChatPanel({
             </button>
           </>
         )}
-        <button onClick={onToggle} className="ml-auto w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper" aria-label="Close messages">
-          <span>▶</span>
-        </button>
       </div>
 
       {activeThread ? (
