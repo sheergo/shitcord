@@ -26,11 +26,15 @@ app.set('trust proxy', 'loopback');
 const db = openDb(process.env.DB_PATH || path.join(__dirname, 'data.sqlite'));
 app._db = db; // exposed for tests
 
-configurePush({
+if (!configurePush({
   publicKey: process.env.VAPID_PUBLIC_KEY,
   privateKey: process.env.VAPID_PRIVATE_KEY,
   subject: process.env.VAPID_SUBJECT,
-});
+})) {
+  // Push is off: no VAPID keys, or they failed validation. The server runs
+  // normally and DMs still deliver over the WebSocket.
+  console.warn('[push] disabled — set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to enable DM notifications');
+}
 
 // RATE_LIMIT_MAX is an escape hatch so the test suite (one IP) can disable limits.
 const loginLimiter = createRateLimiter(Number(process.env.RATE_LIMIT_MAX) || 5, 5 * 60_000);
@@ -246,6 +250,23 @@ function sendToUid(uid, message) {
   }
 }
 
+// Push a DM to a user's devices, but only when they have no live socket.
+// Fire-and-forget: `dm-send` must not wait on a push service.
+function notifyDm(recipientUid, { fromUid, fromNickname, text }) {
+  const sockets = uidToSockets.get(recipientUid);
+  if (sockets && sockets.size > 0) return; // online — they got it over the WS
+
+  const subs = listPushSubscriptions(db, recipientUid);
+  if (subs.length === 0) return;
+
+  const payload = buildDmPayload({ fromNickname, text, fromUid });
+  for (const sub of subs) {
+    sendPush(sub, payload).then((result) => {
+      if (result === 'gone') deletePushSubscription(db, sub.endpoint);
+    }).catch(() => { /* sendPush never throws, but never let this escape */ });
+  }
+}
+
 function validChatText(text) {
   const t = typeof text === 'string' ? text.trim() : '';
   return t.length >= 1 && t.length <= 1000 ? t : null;
@@ -458,6 +479,8 @@ function createServer(port) {
             text,
             created_at: row.created_at,
           });
+          // Recipient has a live socket? sendToUid handled it. Otherwise push.
+          notifyDm(peer.id, { fromUid: uid, fromNickname: nickname, text });
           ws.send(JSON.stringify({
             type: 'dm-sent',
             id: row.id,

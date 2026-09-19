@@ -259,3 +259,69 @@ describe('chat: dm', () => {
     a.ws.close(); b2.ws.close();
   });
 });
+
+jest.mock('web-push');
+const webPush = require('web-push');
+
+describe('dm push', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('pushes to an offline recipient', async () => {
+    const sender = makeUser('pushsender');
+    const recipient = makeUser('pushrecip');
+    upsertPushSubscription(app._db, {
+      uid: recipient.id, endpoint: 'https://push.example/r', p256dh: 'k', auth: 'a',
+    });
+
+    const a = await connect(sender.token);
+    await a.waitFor('joined'); // connect() resolves before the socket opens
+    a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
+    await a.waitFor('dm-sent');
+
+    // Fire-and-forget: the send is not awaited by the handler.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(webPush.sendNotification).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(webPush.sendNotification.mock.calls[0][1]);
+    expect(payload.title).toBe(sender.nickname);
+    expect(payload.body).toBe('ping');
+    a.ws.close();
+  });
+
+  it('does not push to a connected recipient', async () => {
+    const sender = makeUser('pushsender2');
+    const recipient = makeUser('pushrecip2');
+    upsertPushSubscription(app._db, {
+      uid: recipient.id, endpoint: 'https://push.example/r2', p256dh: 'k', auth: 'a',
+    });
+
+    const a = await connect(sender.token);
+    const b = await connect(recipient.token);
+    await b.waitFor('chat-state');
+    a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
+    await a.waitFor('dm-sent');
+    await b.waitFor('dm-message');
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(webPush.sendNotification).not.toHaveBeenCalled();
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('deletes the subscription when the push service reports it gone', async () => {
+    const sender = makeUser('pushsender3');
+    const recipient = makeUser('pushrecip3');
+    upsertPushSubscription(app._db, {
+      uid: recipient.id, endpoint: 'https://push.example/dead', p256dh: 'k', auth: 'a',
+    });
+    webPush.sendNotification.mockRejectedValue({ statusCode: 410 });
+
+    const a = await connect(sender.token);
+    await a.waitFor('joined'); // connect() resolves before the socket opens
+    a.ws.send(JSON.stringify({ type: 'dm-send', to: recipient.nickname, text: 'ping' }));
+    await a.waitFor('dm-sent');
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(listPushSubscriptions(app._db, recipient.id)).toHaveLength(0);
+    a.ws.close();
+  });
+});
