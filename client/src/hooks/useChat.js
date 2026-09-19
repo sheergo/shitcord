@@ -222,11 +222,15 @@ export default function useChat({ sendJson, setChatHandler, token }) {
     setPanelOpen(true);
   }, []);
 
-  const toggleRoomChat = useCallback(() => {
-    const next = !openRef.current.room;
-    openRef.current.room = next;
-    setRoomChatOpen(next);
-    if (next && unreadRoomRef.current > 0) {
+  // The room tab's active state. This is the room read watermark, so it has two
+  // halves — see the spec §7. While active, arriving room messages are marked
+  // read (in handleRoomChatMessage, which reads openRef.current.room). On
+  // activation, anything that piled up while the tab was closed is cleared here.
+  const setRoomChatActive = useCallback((active) => {
+    if (openRef.current.room === active) return;
+    openRef.current.room = active;
+    setRoomChatOpen(active);
+    if (active && unreadRoomRef.current > 0) {
       commitUnreadRoom(0);
       const msgs = roomMessagesRef.current;
       const last = msgs[msgs.length - 1];
@@ -265,19 +269,24 @@ export default function useChat({ sendJson, setChatHandler, token }) {
 
   const totalUnread = unreadRoom + Object.values(unreadByPeer).reduce((a, b) => a + b, 0);
 
+  // DM-only. The DM panel used to be handed `totalUnread`, which adds room
+  // messages — so a room message incremented the DM badge too.
+  const dmUnread = Object.values(unreadByPeer).reduce((a, b) => a + b, 0);
+
   return {
     roomMessages,
     threads,
     unreadRoom,
     unreadByPeer,
     totalUnread,
+    dmUnread,
     panelOpen,
     roomChatOpen,
     activePeer,
     sendError,
     togglePanel,
     openPanel,
-    toggleRoomChat,
+    setRoomChatActive,
     openThread,
     backToList,
     sendRoomChat,
