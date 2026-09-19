@@ -49,6 +49,10 @@ async function sendPush(subscription, payload) {
   } catch (err) {
     const status = err && err.statusCode;
     if (status === 404 || status === 410) return 'gone';
+    // Spec §7: "Log and drop". Without this the failure is invisible — a
+    // contract violation here silently disables push for every device, and
+    // Task 8's on-device check cannot tell "not subscribed" from "send failing".
+    console.warn('[push] send failed', status || (err && err.message), subscription.endpoint);
     return 'error';
   }
 }

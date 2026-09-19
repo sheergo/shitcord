@@ -284,6 +284,12 @@ describe('dm push', () => {
     const payload = JSON.parse(webPush.sendNotification.mock.calls[0][1]);
     expect(payload.title).toBe(sender.nickname);
     expect(payload.body).toBe('ping');
+    // The subscription must be reshaped to web-push's nested `keys` contract —
+    // a flat DB row throws inside the library before any network I/O, which
+    // the mock cannot catch for us.
+    expect(webPush.sendNotification.mock.calls[0][0]).toEqual({
+      endpoint: 'https://push.example/r', keys: { p256dh: 'k', auth: 'a' },
+    });
     a.ws.close();
   });
 

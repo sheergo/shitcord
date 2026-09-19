@@ -48,11 +48,14 @@ export async function enablePush(token) {
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(key),
   });
-  await fetch('/api/push/subscribe', {
+  // Named `saveRes`, not `res`: `res` above already holds the /api/push/key
+  // response in this same function scope, and redeclaring it is a SyntaxError.
+  const saveRes = await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(subscription.toJSON()),
   });
+  if (!saveRes.ok) return false;
   return true;
 }
 

@@ -261,9 +261,15 @@ function notifyDm(recipientUid, { fromUid, fromNickname, text }) {
 
   const payload = buildDmPayload({ fromNickname, text, fromUid });
   for (const sub of subs) {
-    sendPush(sub, payload).then((result) => {
-      if (result === 'gone') deletePushSubscription(db, sub.endpoint);
-    }).catch(() => { /* sendPush never throws, but never let this escape */ });
+    // Reshape before sending. The table stores flat columns, but web-push
+    // requires a nested `keys` object whenever a payload is present and throws
+    // before any network I/O otherwise — which silently disables push for every
+    // device while the whole mocked suite stays green.
+    sendPush({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
+      .then((result) => {
+        if (result === 'gone') deletePushSubscription(db, sub.endpoint);
+      })
+      .catch(() => { /* sendPush never throws, but never let this escape */ });
   }
 }
 

@@ -92,7 +92,7 @@ export default function Room({ token, onLeave }) {
   // behind it (a failed enable — e.g. the server has no VAPID key configured
   // yet) must leave the control on screen, because the grant is one-shot and
   // gating on permission would hide the control permanently.
-  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(null);
   // Blocked and "install first" both need to say something; a working prompt
   // needs no banner.
   const [showPushHint, setShowPushHint] = useState(() => pushSupport() === 'denied');
@@ -272,7 +272,7 @@ export default function Room({ token, onLeave }) {
               ✕ Close stream
             </button>
           )}
-          {pushState === 'ready' && !pushSubscribed && (
+          {pushState === 'ready' && pushSubscribed === false && (
             <button
               onClick={handleEnablePush}
               disabled={pushBusy}
