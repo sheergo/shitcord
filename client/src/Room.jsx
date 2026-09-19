@@ -98,7 +98,10 @@ export default function Room({ token, onLeave }) {
   const [pushSubscribed, setPushSubscribed] = useState(null);
   // Blocked and "install first" both need to say something; a working prompt
   // needs no banner.
-  const [showPushHint, setShowPushHint] = useState(() => pushSupport() === 'denied');
+  const [showPushHint, setShowPushHint] = useState(() => {
+    const s = pushSupport();
+    return s === 'denied' || s === 'ios-install';
+  });
   useEffect(() => {
     if (pushState !== 'ready') return;
     syncExistingSubscription(token).then(setPushSubscribed).catch(() => {});
@@ -109,7 +112,7 @@ export default function Room({ token, onLeave }) {
   const refreshPushState = useCallback(() => {
     const next = pushSupport();
     setPushState(next);
-    setShowPushHint(next === 'denied');
+    setShowPushHint(next === 'denied' || next === 'ios-install');
   }, []);
 
   const handleEnablePush = useCallback(async () => {
