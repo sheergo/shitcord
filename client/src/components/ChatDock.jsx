@@ -63,16 +63,16 @@ export default function ChatDock({
           : 'absolute top-0 bottom-0 right-0 z-40 bg-ink2 border-l-4 border-line flex flex-col w-[20%] min-w-[260px] max-w-[340px]'
       }
     >
-      <div className="flex items-center gap-2 px-3 py-2 border-b-2 border-line shrink-0">
+      <div className="flex items-center gap-1 px-3 py-2 border-b-2 border-line shrink-0">
         <button
           onClick={() => onSelectTab('dm')}
-          className={`flex items-center gap-2 px-2 py-1 text-xs font-bold uppercase tracking-wider border-2 border-line transition-colors duration-100 ${activeTab === 'dm' ? 'bg-electric text-paper' : 'bg-ink text-paper/60 hover:text-paper'}`}
+          className={`min-w-0 flex items-center gap-2 px-2 py-1 text-xs font-bold uppercase tracking-wider border-2 border-line transition-colors duration-100 ${activeTab === 'dm' ? 'bg-electric text-paper' : 'bg-ink text-paper/60 hover:text-paper'}`}
         >
           DMs<Badge count={dmUnread} color="bg-danger" />
         </button>
         <button
           onClick={() => onSelectTab('room')}
-          className={`flex items-center gap-2 px-2 py-1 text-xs font-bold uppercase tracking-wider border-2 border-line transition-colors duration-100 ${activeTab === 'room' ? 'bg-electric text-paper' : 'bg-ink text-paper/60 hover:text-paper'}`}
+          className={`min-w-0 flex items-center gap-2 px-2 py-1 text-xs font-bold uppercase tracking-wider border-2 border-line transition-colors duration-100 ${activeTab === 'room' ? 'bg-electric text-paper' : 'bg-ink text-paper/60 hover:text-paper'}`}
         >
           Room<Badge count={roomUnread} color="bg-blaze" />
         </button>
