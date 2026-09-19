@@ -38,12 +38,35 @@ for (const [key, src] of Object.entries(SOURCES)) {
   elements.set(key, el);
 }
 
+const VOLUME_KEY = 'shitcord_sound_volume';
+
+// Read fresh each time rather than cached at import, so two tabs of the app
+// don't disagree about the setting.
+export function getSoundVolume() {
+  try {
+    const raw = localStorage.getItem(VOLUME_KEY);
+    if (raw === null) return 100;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 100;
+  } catch {
+    return 100;   // private mode / storage disabled
+  }
+}
+
+export function setSoundVolume(percent) {
+  const v = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
+  try {
+    localStorage.setItem(VOLUME_KEY, String(v));
+  } catch { /* private mode — the setting just won't persist */ }
+}
+
 // Play a registered sound. Safe from anywhere — including a WebSocket handler —
 // once unlockAudio() has run.
 export function playSound(key) {
   const el = elements.get(key);
   if (!el) return;
   try {
+    el.volume = getSoundVolume() / 100;
     el.muted = false;
     el.currentTime = 0;
   } catch {
