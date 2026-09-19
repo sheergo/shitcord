@@ -731,8 +731,15 @@ self.addEventListener('notificationclick', (event) => {
     const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (clientList.length > 0) {
       const client = clientList[0];
-      await client.focus();
-      client.postMessage({ type: 'open-dm', peerUid });
+      // Deliver BEFORE focusing. focus() is best-effort: the spec lets it
+      // reject (non-top-level client; Chromium refuses to surface a
+      // backgrounded/frozen window). With postMessage after the await, a
+      // rejection swallowed the tap entirely — no window surfaced, no DM
+      // opened, no fallback.
+      try {
+        client.postMessage({ type: 'open-dm', peerUid });
+      } catch { /* client went away */ }
+      await client.focus().catch(() => { /* window refused to surface */ });
       return;
     }
     await self.clients.openWindow(target);
@@ -1073,6 +1080,15 @@ Rotating these invalidates every existing subscription. Treat them as permanent.
 4. Send yourself a DM from a second account.
 5. Expect a notification titled with the sender's nickname and the message text.
 6. Tap it — the app opens on that DM thread.
+7. **Repeat without swiping the app away**: press Home so the app is backgrounded
+   but still alive, then send a DM and tap the notification. This is a *different
+   branch* from step 6 — it goes through `focus()` + `postMessage` rather than
+   `openWindow`, and `focus()` is the call that can be refused on a backgrounded
+   window. The DM must still open. Steps 3–6 alone never exercise it.
+8. Note while testing: if a tap lands while the app window is still loading, the
+   `postMessage` may arrive before the client has mounted its listener and be
+   dropped, leaving the window focused but no thread open. Reloading and tapping
+   again works. This is a known limitation, not a regression.
 
 - [ ] **Step 4: Verify the online case does not push**
 
