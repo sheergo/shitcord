@@ -112,6 +112,31 @@ After this change:
 `useChat` should expose a DM-only total (or `ChatDock` sums `unreadByPeer`
 itself); `ChatPanel` stops consuming `totalUnread` for its badge.
 
+### The room read watermark
+
+The existing open flag does two jobs, and both follow the room tab's active
+state:
+
+```js
+if (openRef.current.room) {
+  sendJson({ type: 'room-read', lastId: msg.id });   // looking at it — mark read
+} else {
+  commitUnreadRoom(unreadRoomRef.current + 1);        // not looking — count it
+}
+```
+
+So `roomChatOpen` becomes **"the dock is expanded and the room tab is active"**
+— the same condition, just derived from the dock instead of the old bottom box.
+
+Two parts, and the second is the one that gets forgotten:
+
+1. **While the room tab is active**, an arriving room message is marked read and
+   does not increment the badge.
+2. **On switching to the room tab**, any unread accumulated while you were away
+   must be cleared and `room-read` sent — exactly what `toggleRoomChat` does
+   today (`useChat.js:229`). Gating only the incoming path would leave old
+   unread stuck at a non-zero badge no matter how long you sat in the tab.
+
 ## 8. Notification volume
 
 One new persisted setting, stored in `localStorage` alongside the existing
@@ -135,17 +160,20 @@ mute/deafen flags.
 - The notification-volume setting **is** persisted, being an explicit user
   preference rather than transient UI state.
 
-## 10. Interpretation to confirm
+## 10. The close control
 
-The request said "add close DMs beside the chevron". This spec reads that as:
-**the close control lives in the open header, beside the tabs, and collapse is
-its job** — while the collapsed strip carries the chevron as the expand
-affordance.
+The collapse control is a **labelled** chevron: the word **"close chat"** (or
+just "close") sits beside it, so the chevron's purpose is stated rather than
+inferred. Confirmed with the requester — this is a text label for the existing
+chevron, **not** a second button doing the same job.
 
-The alternative reading is a close button on the *collapsed* strip too, but
-closing something already closed has no obvious meaning, and hiding the strip
-would remove the only unread indicator. If the intent was different, this is
-the section to correct.
+So the two states read:
+
+- **Collapsed strip:** chevron pointing outward, unlabelled, whole strip
+  clickable. Expanding is the obvious reading of the glyph, and a label there
+  would compete with the badges for a very narrow strip.
+- **Open header:** the same chevron with its "close chat" label, sitting with
+  the tabs. Clicking the label or the chevron collapses the dock.
 
 ## 11. Files
 
@@ -188,8 +216,9 @@ Manual checks, in order of what's most likely to be wrong:
 - **Battle-testing the click target.** If the whole strip is clickable, every
   child (badges, chevron) must not swallow the click, and any future button
   added to the strip must stop propagation deliberately.
-- **`RoomChat`'s open-state plumbing** is currently wired through `useChat`
-  (`roomChatOpen`, `toggleRoomChat`) and drives the room read watermark — a
-  message is only marked read when the room is open. Moving that surface into
-  a tab means the tab being active must set the same state, or room unread
-  counts stop clearing. This is the most likely place for a regression.
+- **The room read watermark** (§7). `roomChatOpen` drives whether room messages
+  are marked read, and it is the most likely place for a regression, because it
+  has two halves that fail differently. Forget the incoming half and the badge
+  ticks up while you're reading the tab. Forget the on-switch half and the badge
+  freezes at a stale count that never clears. Both are silent — nothing errors,
+  and only manual testing on a second account surfaces them.
