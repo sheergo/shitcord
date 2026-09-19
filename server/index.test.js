@@ -1,6 +1,14 @@
 process.env.JWT_SECRET = 'test-secret';
 process.env.ADMIN_PASSWORD = 'adminpass';
 process.env.DB_PATH = ':memory:';
+// A real generated VAPID keypair (throwaway, test-only — no service depends
+// on it). These must be VALID: setVapidDetails validates key length, so
+// placeholder strings make configurePush return false, `configured` stays
+// false, and sendPush short-circuits to 'error' without ever reaching
+// sendNotification — which silently breaks Task 4's offline-push assertion.
+process.env.VAPID_PUBLIC_KEY = 'BFT5X_fiS6N6kdSBQkZ5b1-nnMigHoc8IqByvWYxpF5sJVrfEAYXtnf2Ss-DF9hxImUUFC50qKlgVUn5mCvmUPQ';
+process.env.VAPID_PRIVATE_KEY = 'zR5zex-JrO7zJR1bnagRNTOa3uD9hMy4cayw1U32DLw';
+process.env.VAPID_SUBJECT = 'mailto:test@example.com';
 
 const request = require('supertest');
 
@@ -13,6 +21,55 @@ describe('GET /api/health', () => {
   it('returns ok', async () => {
     const res = await request(app).get('/api/health').expect(200);
     expect(res.body.status).toBe('ok');
+  });
+});
+
+const { upsertPushSubscription, listPushSubscriptions } = require('./db');
+
+describe('push endpoints', () => {
+  it('serves the vapid public key', async () => {
+    const res = await request(app).get('/api/push/key').expect(200);
+    expect(res.body).toEqual({ key: process.env.VAPID_PUBLIC_KEY });
+  });
+
+  it('rejects subscribe without a token', async () => {
+    await request(app)
+      .post('/api/push/subscribe')
+      .send({ endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } })
+      .expect(401);
+  });
+
+  it('rejects a malformed subscribe body', async () => {
+    const u = makeUser('pushmalformed');
+    await request(app)
+      .post('/api/push/subscribe')
+      .set('Authorization', `Bearer ${u.token}`)
+      .send({ endpoint: 'https://push.example/1' })
+      .expect(400);
+  });
+
+  it('stores a subscription for the caller', async () => {
+    const u = makeUser('pushstore');
+    await request(app)
+      .post('/api/push/subscribe')
+      .set('Authorization', `Bearer ${u.token}`)
+      .send({ endpoint: 'https://push.example/store', keys: { p256dh: 'k', auth: 'a' } })
+      .expect(200);
+    const subs = listPushSubscriptions(app._db, u.id);
+    expect(subs.map((s) => s.endpoint)).toContain('https://push.example/store');
+  });
+
+  it('unsubscribe removes only that endpoint', async () => {
+    const u = makeUser('pushunsub');
+    upsertPushSubscription(app._db, { uid: u.id, endpoint: 'https://push.example/keep', p256dh: 'k', auth: 'a' });
+    upsertPushSubscription(app._db, { uid: u.id, endpoint: 'https://push.example/drop', p256dh: 'k', auth: 'a' });
+    await request(app)
+      .post('/api/push/unsubscribe')
+      .set('Authorization', `Bearer ${u.token}`)
+      .send({ endpoint: 'https://push.example/drop' })
+      .expect(200);
+    const endpoints = listPushSubscriptions(app._db, u.id).map((s) => s.endpoint);
+    expect(endpoints).toEqual(['https://push.example/keep']);
   });
 });
 

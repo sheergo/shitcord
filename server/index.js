@@ -8,11 +8,13 @@ const {
   insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
   markDmDelivered, setRoomWatermark, getRoomWatermark,
   setDmWatermark, getDmWatermarks,
+  upsertPushSubscription, deletePushSubscription, listPushSubscriptions,
 } = require('./db');
 const {
   hashPassword, verifyPassword, signUserToken, signAdminToken,
   verifyToken, createRateLimiter,
 } = require('./auth');
+const { configurePush, buildDmPayload, sendPush } = require('./push');
 
 const app = express();
 app.use(express.json());
@@ -23,6 +25,12 @@ app.set('trust proxy', 'loopback');
 
 const db = openDb(process.env.DB_PATH || path.join(__dirname, 'data.sqlite'));
 app._db = db; // exposed for tests
+
+configurePush({
+  publicKey: process.env.VAPID_PUBLIC_KEY,
+  privateKey: process.env.VAPID_PRIVATE_KEY,
+  subject: process.env.VAPID_SUBJECT,
+});
 
 // RATE_LIMIT_MAX is an escape hatch so the test suite (one IP) can disable limits.
 const loginLimiter = createRateLimiter(Number(process.env.RATE_LIMIT_MAX) || 5, 5 * 60_000);
@@ -120,6 +128,17 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+function requireUser(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  const payload = token ? verifyToken(token) : null;
+  if (!payload || !payload.uid) {
+    return res.status(401).json({ error: 'auth required' });
+  }
+  req.uid = payload.uid;
+  next();
+}
+
 app.post('/api/admin/login', (req, res) => {
   const { password } = req.body || {};
   if (typeof password !== 'string' || !password) {
@@ -162,6 +181,31 @@ app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
     }
   }
   res.json({ ok: true, nickname: deleted.nickname });
+});
+
+// ---- Push ----
+// Unauthenticated by design: the VAPID public key is public, and the client
+// needs it before it can subscribe.
+app.get('/api/push/key', (_req, res) => {
+  res.json({ key: process.env.VAPID_PUBLIC_KEY || null });
+});
+
+app.post('/api/push/subscribe', requireUser, (req, res) => {
+  const { endpoint, keys } = req.body || {};
+  if (typeof endpoint !== 'string' || !endpoint
+      || !keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
+    return res.status(400).json({ error: 'endpoint and keys.p256dh/keys.auth are required' });
+  }
+  upsertPushSubscription(db, { uid: req.uid, endpoint, p256dh: keys.p256dh, auth: keys.auth });
+  res.json({ ok: true });
+});
+
+app.post('/api/push/unsubscribe', requireUser, (req, res) => {
+  const { endpoint } = req.body || {};
+  if (typeof endpoint === 'string' && endpoint) {
+    deletePushSubscription(db, endpoint);
+  }
+  res.json({ ok: true });
 });
 
 // GET /api/health — Docker healthcheck
