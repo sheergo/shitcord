@@ -24,8 +24,8 @@ export default function RoomChat({ messages, onSend, error }) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="flex flex-col px-3 pb-3">
-        <div ref={listRef} className="overflow-y-auto py-2">
+      <div className="flex-1 min-h-0 flex flex-col px-3 pb-3">
+        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-2">
           {messages.length === 0 ? (
             <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-4">No messages yet</p>
           ) : (

@@ -41,7 +41,7 @@ export default function ChatPanel({
             <span className="text-xs font-bold uppercase tracking-wider text-paper/80">Messages</span>
             <button
               onClick={() => setPickerOpen((v) => !v)}
-              className="w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper"
+              className="ml-auto w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper"
               aria-label="New conversation"
             >
               ＋
