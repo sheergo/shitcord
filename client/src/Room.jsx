@@ -104,7 +104,7 @@ export default function Room({ token, onLeave }) {
   });
   useEffect(() => {
     if (pushState !== 'ready') return;
-    syncExistingSubscription(token).then(setPushSubscribed).catch(() => {});
+    syncExistingSubscription(token).then(setPushSubscribed).catch(() => setPushSubscribed(false));
   }, [pushState, token]);
 
   // Re-derive support state after a tap, so an in-session denial shows its

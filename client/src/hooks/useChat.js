@@ -86,6 +86,19 @@ export default function useChat({ sendJson, setChatHandler, token }) {
       if (n > 0) unread[t.peerUid] = n;
     }
 
+    // The thread currently on screen is read by definition. A cold-start deep
+    // link opens it before this frame arrives, so without this the count above
+    // sticks non-zero over messages the user is looking at — nothing else
+    // clears it: handleDmMessage's "already looking" branch sends dm-read but
+    // never zeroes the client count, and chat-state is only sent at join.
+    const openPeer = openRef.current.peer;
+    if (openPeer != null && unread[openPeer]) {
+      delete unread[openPeer];
+      const t = newThreads.find((x) => x.peerUid === openPeer);
+      const newest = t && t.messages[t.messages.length - 1];
+      if (newest) sendJson({ type: 'dm-read', peer: openPeer, lastId: newest.id });
+    }
+
     const roomMsgs = (msg.room || [])
       .map((m) => ({ id: m.id, nickname: m.nickname, mine: m.nickname === meNick, text: m.text }))
       .reverse();
