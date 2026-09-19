@@ -225,6 +225,14 @@ export default function useChat({ sendJson, setChatHandler, token }) {
     setActivePeer(null);
   }, []);
 
+  // Distinct from togglePanel: a notification tap must OPEN the panel, never
+  // close it because it happened to be open already.
+  const openPanel = useCallback(() => {
+    if (panelOpenRef.current) return;
+    panelOpenRef.current = true;
+    setPanelOpen(true);
+  }, []);
+
   const toggleRoomChat = useCallback(() => {
     const next = !openRef.current.room;
     openRef.current.room = next;
@@ -279,6 +287,7 @@ export default function useChat({ sendJson, setChatHandler, token }) {
     activePeer,
     sendError,
     togglePanel,
+    openPanel,
     toggleRoomChat,
     openThread,
     backToList,

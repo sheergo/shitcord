@@ -122,6 +122,37 @@ export default function Room({ token, onLeave }) {
     }
   }, [token, refreshPushState]);
 
+  // A notification tap can reach the app two ways: the worker opens
+  // `/?dm=<uid>` when no window existed, or posts `open-dm` to an
+  // already-open one. Both land on the same DM thread.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const dm = params.get('dm');
+    if (!dm) return;
+    const peerUid = Number(dm);
+    if (!Number.isInteger(peerUid)) return;
+    chat.openThread(peerUid);
+    chat.openPanel();
+    // Strip it so a reload does not reopen the thread.
+    params.delete('dm');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+  }, [chat.openThread, chat.openPanel]);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    function onMessage(event) {
+      const msg = event.data;
+      if (!msg || msg.type !== 'open-dm') return;
+      if (Number.isInteger(msg.peerUid)) {
+        chat.openThread(msg.peerUid);
+        chat.openPanel();
+      }
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [chat.openThread, chat.openPanel]);
+
   // One-time warning for platforms without PiP: mobile browsers pause calls
   // when the tab is hidden, and there is no escape hatch there.
   const [showBgWarning, setShowBgWarning] = useState(false);
