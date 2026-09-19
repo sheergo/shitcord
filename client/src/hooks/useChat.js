@@ -1,25 +1,10 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { playSound } from '../sounds';
 
-// One shared Audio element per kind so repeated plays don't stack elements.
-// Created lazily — the join click has already granted autoplay permission by
-// the time any chat message arrives.
-const SOUNDS = {
-  room: { src: `${import.meta.env.BASE_URL}assets/msg_received.mp3`, el: null },
-  dm: { src: `${import.meta.env.BASE_URL}assets/msg_received_DM.mp3`, el: null },
-};
-
-function playSound(kind) {
-  const s = SOUNDS[kind];
-  if (!s) return;
-  if (!s.el) {
-    s.el = new Audio(s.src);
-    s.el.preload = 'auto';
-  }
-  try {
-    s.el.currentTime = 0;
-    s.el.play().catch(() => { /* ignore */ });
-  } catch { /* ignore */ }
-}
+// Chat sounds live in ../sounds so they can be primed by the join tap, along
+// with the join/leave sounds. They previously lived here, created lazily on the
+// first message — which is exactly why they were silent on iOS: a lazy element
+// has never been played inside a user gesture.
 
 function nicknameFromToken(token) {
   try {
@@ -131,6 +116,10 @@ export default function useChat({ sendJson, setChatHandler, token }) {
     sendJson({ type: 'dm-delivered', ids: [msg.id] });
     if (openRef.current.peer === msg.from_uid) {
       sendJson({ type: 'dm-read', peer: msg.from_uid, lastId: msg.id });
+      // Already looking at this thread — a softer "you're in the chat" tone
+      // rather than the attention-grabbing one used for a thread you're not
+      // watching.
+      playSound('inchat');
     } else {
       commitUnreadByPeer({
         ...unreadByPeerRef.current,

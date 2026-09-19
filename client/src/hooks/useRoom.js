@@ -3,6 +3,7 @@ import { initOpus, encodeOpus, ensureUserDecoder, decodeUserOpus, concealUserLos
 import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 import { userColor } from '../utils/userColor';
+import { playSound } from '../sounds';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
@@ -78,8 +79,6 @@ export default function useRoom(token) {
       } catch { return {}; }
     })(),
   );
-  const joinSoundRef = useRef(null);
-  const leaveSoundRef = useRef(null);
 
   // Compute effective gain for a user, factoring in deafen, per-user mute,
   // per-user volume, and master volume.
@@ -129,9 +128,6 @@ export default function useRoom(token) {
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'join', token }));
     };
-
-    joinSoundRef.current = new Audio('/assets/join_chat.mp3');
-    leaveSoundRef.current = new Audio('/assets/exit_chat.mp3');
 
     ws.onmessage = (event) => {
       if (cancelled) return;
@@ -329,10 +325,7 @@ export default function useRoom(token) {
           ensureUserDecoder(msg.nickname).catch(() => {});
 
           // Play join sound for other users (not self)
-          if (msg.nickname !== nicknameRef.current && joinSoundRef.current) {
-            joinSoundRef.current.currentTime = 0;
-            joinSoundRef.current.play().catch(() => {});
-          }
+          if (msg.nickname !== nicknameRef.current) playSound('join');
           break;
         }
 
@@ -344,10 +337,7 @@ export default function useRoom(token) {
           setParticipants([...list]);
 
           // Play leave sound
-          if (leaveSoundRef.current) {
-            leaveSoundRef.current.currentTime = 0;
-            leaveSoundRef.current.play().catch(() => {});
-          }
+          playSound('leave');
 
           // Clean up audio player for this participant
           if (audioPlayersRef.current[msg.nickname]) {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { unlockAudio } from './sounds';
 
 function getStoredNickname() {
   return localStorage.getItem('voxroom_nickname') || '';
@@ -16,6 +17,11 @@ export default function JoinForm({ onJoin, onAdmin }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // Prime the UI sounds while the tap's user activation is still live. This
+    // must run BEFORE the login fetch: awaiting yields to the event loop, and a
+    // play() issued after that falls outside the gesture and is ignored by iOS —
+    // which is why chat sounds were silent on iPhone.
+    unlockAudio();
     setError('');
     if (isRegister && password !== confirm) {
       setError('Passwords do not match');
