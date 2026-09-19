@@ -1072,7 +1072,7 @@ git commit -m "feat(client): deep link notification taps into the DM thread"
 
 - [ ] **Step 1: Stop Cloudflare and the browser caching `sw.js`**
 
-In `nginx/nginx.conf`, inside the `location /` block, before the static `try_files`:
+In `nginx/nginx.conf`, add this as a **sibling** of the existing `location /` block, immediately before it. Do NOT nest it inside `location /` — location blocks cannot nest, and doing so is an nginx parse error. Placement order is irrelevant: `=` matches before any prefix location.
 
 ```nginx
     location = /sw.js {
@@ -1081,7 +1081,9 @@ In `nginx/nginx.conf`, inside the `location /` block, before the static `try_fil
     }
 ```
 
-A cached service worker is served stale by the browser and is painful to debug.
+`root` must be repeated inside this block. It is declared *inside* `location /` in this file, so it does not inherit to a sibling. The value must match whatever `location /` uses — verified as `/usr/share/nginx/html`, consistent with `Dockerfile`'s `COPY client/dist/ /usr/share/nginx/html/`.
+
+A cached service worker is served stale by the browser and is painful to debug. Note that this header governs nginx and the browser only — **not Cloudflare's own cache**, which is the next place to look if a stale worker persists on a device.
 
 - [ ] **Step 2: Set the VAPID secrets on the VPS**
 
