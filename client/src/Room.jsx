@@ -5,8 +5,8 @@ import ScreenView from './components/ScreenView';
 import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
 import StatsPanel from './StatsPanel';
-import RoomChat from './components/RoomChat';
-import ChatPanel from './components/ChatPanel';
+import ChatDock from './components/ChatDock';
+import SettingsMenu from './components/SettingsMenu';
 import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
 import { pushSupport, enablePush, syncExistingSubscription } from './push';
@@ -85,6 +85,9 @@ export default function Room({ token, onLeave }) {
 
   const [showStats, setShowStats] = useState(false);
 
+  // Remembered for the session, not persisted — see the spec's persistence rules.
+  const [chatTab, setChatTab] = useState('dm');
+
   const [pushState, setPushState] = useState(() => pushSupport());
   const [pushBusy, setPushBusy] = useState(false);
   // Whether the browser actually holds a subscription. The control is gated on
@@ -122,6 +125,12 @@ export default function Room({ token, onLeave }) {
     }
   }, [token, refreshPushState]);
 
+  // The room tab's active state drives the read watermark, so it must follow
+  // the tab — including when the dock is closed, where no tab is active.
+  useEffect(() => {
+    chat.setRoomChatActive(chat.panelOpen && chatTab === 'room');
+  }, [chat.panelOpen, chatTab, chat.setRoomChatActive]);
+
   // A notification tap can reach the app two ways: the worker opens
   // `/?dm=<uid>` when no window existed, or posts `open-dm` to an
   // already-open one. Both land on the same DM thread.
@@ -133,6 +142,7 @@ export default function Room({ token, onLeave }) {
     if (!Number.isInteger(peerUid)) return;
     chat.openThread(peerUid);
     chat.openPanel();
+    setChatTab('dm');
     // Strip it so a reload does not reopen the thread.
     params.delete('dm');
     const qs = params.toString();
@@ -147,6 +157,7 @@ export default function Room({ token, onLeave }) {
       if (Number.isInteger(msg.peerUid)) {
         chat.openThread(msg.peerUid);
         chat.openPanel();
+        setChatTab('dm');
       }
     }
     navigator.serviceWorker.addEventListener('message', onMessage);
@@ -262,9 +273,6 @@ export default function Room({ token, onLeave }) {
       <div className="flex items-center justify-between px-4 py-3 bg-ink2 border-b-4 border-line">
         <div className="flex items-center gap-3">
           <span className="font-display text-lg sm:text-xl text-paper">💩 SHITCORD</span>
-          <span className="text-xs sm:text-sm font-bold uppercase tracking-wider border-2 border-line bg-ink text-paper/70 px-2 py-1">
-            {participants.length} online
-          </span>
         </div>
         <div className="flex items-center gap-2">
           {hasScreenShare && (
@@ -272,33 +280,13 @@ export default function Room({ token, onLeave }) {
               ✕ Close stream
             </button>
           )}
-          {pushState === 'ready' && pushSubscribed === false && (
-            <button
-              onClick={handleEnablePush}
-              disabled={pushBusy}
-              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 disabled:opacity-50"
-              title="Get notified about DMs when the app is closed"
-            >
-              🔔 Notify
-            </button>
-          )}
-          {pushState === 'ios-install' && (
-            <button
-              onClick={() => setShowPushHint(true)}
-              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
-              title="Get notified about DMs on iPhone"
-            >
-              📲 Enable
-            </button>
-          )}
-          <button
-            onClick={() => setShowStats((v) => !v)}
-            className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
-            title={showStats ? 'Hide stats' : 'Show stats'}
-            aria-pressed={showStats}
-          >
-            📊 Stats
-          </button>
+          <SettingsMenu
+            showStats={showStats}
+            onToggleStats={() => setShowStats((v) => !v)}
+            pushApplicable={pushState === 'ready' && pushSubscribed === false}
+            pushBusy={pushBusy}
+            onEnablePush={handleEnablePush}
+          />
         </div>
       </div>
 
@@ -348,30 +336,28 @@ export default function Room({ token, onLeave }) {
           />
         )}
 
-        <ChatPanel
+        <ChatDock
           open={chat.panelOpen}
-          onToggle={chat.togglePanel}
+          activeTab={chatTab}
+          onOpen={chat.openPanel}
+          onCollapse={chat.togglePanel}
+          onSelectTab={setChatTab}
+          dmUnread={chat.dmUnread}
+          roomUnread={chat.unreadRoom}
           threads={chat.threads}
           unreadByPeer={chat.unreadByPeer}
-          totalUnread={chat.totalUnread}
           participants={participantsMerged.filter((p) => !p.isLocal)}
           activePeer={chat.activePeer}
           onOpenThread={chat.openThread}
           onBack={chat.backToList}
-          onSend={chat.sendDm}
+          onSendDm={chat.sendDm}
           onStartNewDm={chat.startNewDm}
-          error={chat.sendError}
+          dmError={chat.sendError}
+          roomMessages={chat.roomMessages}
+          onSendRoom={chat.sendRoomChat}
+          roomError={chat.sendError}
         />
       </div>
-
-      <RoomChat
-        open={chat.roomChatOpen}
-        onToggle={chat.toggleRoomChat}
-        messages={chat.roomMessages}
-        unreadCount={chat.unreadRoom}
-        onSend={chat.sendRoomChat}
-        error={chat.sendError}
-      />
 
       <BottomBar
         isMuted={isMuted} isDeafened={isDeafened} isSharing={isSharingScreen}
