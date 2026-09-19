@@ -476,7 +476,7 @@ app.post('/api/push/unsubscribe', requireUser, (req, res) => {
 });
 ```
 
-Add `upsertPushSubscription, deletePushSubscription` to the existing `require('./db')` destructuring at the top of index.js.
+Add `upsertPushSubscription, deletePushSubscription, listPushSubscriptions` to the existing `require('./db')` destructuring at the top of index.js. `listPushSubscriptions` is not used until Task 4 — import it here so Task 4 never touches this line.
 
 - [ ] **Step 6: Run tests to verify they pass**
 
