@@ -79,9 +79,9 @@ export default function ChatDock({
         <button
           onClick={onCollapse}
           aria-label="Close chat"
-          className="ml-auto flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-paper/70 hover:text-paper"
+          className="ml-auto shrink-0 flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-paper/70 hover:text-paper"
         >
-          close chat <span>▶</span>
+          close <span>▶</span>
         </button>
       </div>
 
