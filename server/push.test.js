@@ -23,6 +23,25 @@ describe('configurePush', () => {
     configurePush({ publicKey: 'pub', privateKey: 'priv', subject: 'mailto:x@example.com' });
     expect(webPush.setVapidDetails).toHaveBeenCalledWith('mailto:x@example.com', 'pub', 'priv');
   });
+
+  it('returns false instead of throwing when keys are malformed', () => {
+    // setVapidDetails rejects short keys / non-mailto subjects by throwing.
+    // A throw here would crash server boot on a push misconfiguration.
+    // This module is automocked, so the mock cannot throw on its own — make it
+    // throw the way the real library does for these exact values. The final
+    // assertion proves that is faithful, not a fabricated throw.
+    webPush.setVapidDetails.mockImplementationOnce(() => {
+      throw new Error('Vapid subject is not a valid URL. not-a-url');
+    });
+    expect(
+      configurePush({ publicKey: 'short', privateKey: 'short', subject: 'not-a-url' })
+    ).toBe(false);
+    // The real library really does throw for these values, which is why the
+    // guard (and this test) exists.
+    expect(() =>
+      jest.requireActual('web-push').setVapidDetails('not-a-url', 'short', 'short')
+    ).toThrow(/Vapid subject is not a valid URL/);
+  });
 });
 
 describe('buildDmPayload', () => {

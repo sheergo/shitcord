@@ -7,11 +7,17 @@ const BODY_LIMIT = 120;
 
 let configured = false;
 
-// Returns false when VAPID keys are absent so the server can start (and the
-// test suite can run) without push configured.
+// Returns false when VAPID keys are absent OR malformed, so the server can
+// start (and the test suite can run) without push configured.
+// setVapidDetails validates key lengths and the subject URL and THROWS on bad
+// values — unguarded, a push misconfiguration becomes a boot crash.
 function configurePush({ publicKey, privateKey, subject }) {
   if (!publicKey || !privateKey || !subject) return false;
-  webPush.setVapidDetails(subject, publicKey, privateKey);
+  try {
+    webPush.setVapidDetails(subject, publicKey, privateKey);
+  } catch {
+    return false;
+  }
   configured = true;
   return true;
 }
