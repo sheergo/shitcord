@@ -9,6 +9,7 @@ import RoomChat from './components/RoomChat';
 import ChatPanel from './components/ChatPanel';
 import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
+import { pushSupport, enablePush, syncExistingSubscription } from './push';
 
 export default function Room({ token, onLeave }) {
   const {
@@ -83,6 +84,27 @@ export default function Room({ token, onLeave }) {
   }, [setUserVolume]);
 
   const [showStats, setShowStats] = useState(false);
+
+  const [pushState, setPushState] = useState(() => pushSupport());
+  const [pushBusy, setPushBusy] = useState(false);
+  // Blocked and "install first" both need to say something; a working prompt
+  // needs no banner.
+  const [showPushHint, setShowPushHint] = useState(() => pushSupport() === 'denied');
+  useEffect(() => {
+    if (pushState === 'ready') syncExistingSubscription(token).catch(() => {});
+  }, [pushState, token]);
+
+  const handleEnablePush = useCallback(async () => {
+    setPushBusy(true);
+    try {
+      const ok = await enablePush(token);
+      if (ok) setPushState('ready');
+    } catch {
+      // Leave the control in place; the user can retry.
+    } finally {
+      setPushBusy(false);
+    }
+  }, [token]);
 
   // One-time warning for platforms without PiP: mobile browsers pause calls
   // when the tab is hidden, and there is no escape hatch there.
@@ -203,6 +225,25 @@ export default function Room({ token, onLeave }) {
               ✕ Close stream
             </button>
           )}
+          {pushState === 'ready' && Notification.permission !== 'granted' && (
+            <button
+              onClick={handleEnablePush}
+              disabled={pushBusy}
+              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 disabled:opacity-50"
+              title="Get notified about DMs when the app is closed"
+            >
+              🔔 Notify
+            </button>
+          )}
+          {pushState === 'ios-install' && (
+            <button
+              onClick={() => setShowPushHint(true)}
+              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
+              title="Get notified about DMs on iPhone"
+            >
+              📲 Enable
+            </button>
+          )}
           <button
             onClick={() => setShowStats((v) => !v)}
             className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
@@ -213,6 +254,23 @@ export default function Room({ token, onLeave }) {
           </button>
         </div>
       </div>
+
+      {showPushHint && (pushState === 'ios-install' || pushState === 'denied') && (
+        <div className="flex items-center justify-between gap-3 bg-ink2 border-b-4 border-line px-4 py-2">
+          <p className="text-xs font-bold uppercase tracking-wide leading-snug text-paper/70">
+            {pushState === 'ios-install'
+              ? '📲 iPhone needs SHITCORD on your Home Screen before it can notify you — tap Share, then Add to Home Screen.'
+              : '🔕 Notifications are blocked for this site. Enable them in your browser settings, then reload.'}
+          </p>
+          <button
+            onClick={() => setShowPushHint(false)}
+            className="shrink-0 w-9 h-9 flex items-center justify-center bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
         {hasScreenShare ? (
