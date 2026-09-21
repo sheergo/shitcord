@@ -1,10 +1,10 @@
 // client/src/components/RoomChat.jsx
-import { useState, useEffect, useRef } from 'react';
-import ChatMessage from './ChatMessage';
-import { userColor } from '../utils/userColor';
+import { useState, useEffect, useRef } from "react";
+import ChatMessage from "./ChatMessage";
+import { userColor } from "../utils/userColor";
 
 export default function RoomChat({ messages, onSend, error }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState("");
   const listRef = useRef(null);
 
   // Keep the list scrolled to the newest message. Always "open" now — the dock
@@ -19,7 +19,7 @@ export default function RoomChat({ messages, onSend, error }) {
     const t = text.trim();
     if (!t) return;
     onSend(t);
-    setText('');
+    setText("");
   }
 
   return (
@@ -27,7 +27,9 @@ export default function RoomChat({ messages, onSend, error }) {
       <div className="flex-1 min-h-0 flex flex-col px-3 pb-3">
         <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-2">
           {messages.length === 0 ? (
-            <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-4">No messages yet</p>
+            <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-4">
+              No messages yet
+            </p>
           ) : (
             messages.map((m) => (
               <ChatMessage
@@ -41,13 +43,19 @@ export default function RoomChat({ messages, onSend, error }) {
           )}
         </div>
         {error && <p className="text-[11px] text-danger px-1 pb-1">{error}</p>}
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={1000}
             placeholder="Message the room..."
-            className="flex-1 min-w-0 bg-ink border-2 border-line text-paper text-sm px-3 py-2 focus:outline-none focus:border-blaze"
+            className="flex-1 min-w-0 bg-ink border-2 border-line text-paper text-base px-3 py-2 focus:outline-none focus:border-blaze"
           />
           <button
             type="submit"

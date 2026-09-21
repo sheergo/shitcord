@@ -1,14 +1,21 @@
 // client/src/components/ChatPanel.jsx
-import { useState, useEffect, useRef } from 'react';
-import ChatMessage from './ChatMessage';
-import { userColor } from '../utils/userColor';
+import { useState, useEffect, useRef } from "react";
+import ChatMessage from "./ChatMessage";
+import { userColor } from "../utils/userColor";
 
 export default function ChatPanel({
-  threads, unreadByPeer,
-  participants, activePeer, onOpenThread, onBack, onSend, onStartNewDm, error,
+  threads,
+  unreadByPeer,
+  participants,
+  activePeer,
+  onOpenThread,
+  onBack,
+  onSend,
+  onStartNewDm,
+  error,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [text, setText] = useState('');
+  const [text, setText] = useState("");
   const listRef = useRef(null);
 
   const activeThread = threads.find((t) => t.peerUid === activePeer) || null;
@@ -24,7 +31,7 @@ export default function ChatPanel({
     const t = text.trim();
     if (!t || !activeThread) return;
     onSend(activeThread.peerUid, t);
-    setText('');
+    setText("");
   }
 
   return (
@@ -33,12 +40,22 @@ export default function ChatPanel({
       <div className="flex items-center gap-2 px-3 py-2 border-b-2 border-line shrink-0">
         {activeThread ? (
           <>
-            <button onClick={onBack} className="w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper" aria-label="Back to conversations">◀</button>
-            <span className="text-sm font-bold uppercase tracking-wider text-paper truncate">{activeThread.nickname}</span>
+            <button
+              onClick={onBack}
+              className="w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper"
+              aria-label="Back to conversations"
+            >
+              ◀
+            </button>
+            <span className="text-sm font-bold uppercase tracking-wider text-paper truncate">
+              {activeThread.nickname}
+            </span>
           </>
         ) : (
           <>
-            <span className="text-xs font-bold uppercase tracking-wider text-paper/80">Messages</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-paper/80">
+              Messages
+            </span>
             <button
               onClick={() => setPickerOpen((v) => !v)}
               className="ml-auto w-8 h-8 flex items-center justify-center text-paper/70 hover:text-paper"
@@ -54,7 +71,9 @@ export default function ChatPanel({
         <>
           <div ref={listRef} className="flex-1 overflow-y-auto px-3 py-2">
             {activeThread.messages.length === 0 ? (
-              <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-4">Say hi 👋</p>
+              <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-4">
+                Say hi 👋
+              </p>
             ) : (
               activeThread.messages.map((m) => (
                 <ChatMessage
@@ -68,14 +87,22 @@ export default function ChatPanel({
               ))
             )}
           </div>
-          {error && <p className="text-[11px] text-danger px-3 pb-1">{error}</p>}
-          <form className="flex gap-2 px-3 py-2 border-t-2 border-line shrink-0" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          {error && (
+            <p className="text-[11px] text-danger px-3 pb-1">{error}</p>
+          )}
+          <form
+            className="flex gap-2 px-3 py-2 border-t-2 border-line shrink-0"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
             <input
               value={text}
               onChange={(e) => setText(e.target.value)}
               maxLength={1000}
               placeholder={`Message ${activeThread.nickname}...`}
-              className="flex-1 min-w-0 bg-ink border-2 border-line text-paper text-sm px-3 py-2 focus:outline-none focus:border-blaze"
+              className="flex-1 min-w-0 bg-ink border-2 border-line text-paper text-base px-3 py-2 focus:outline-none focus:border-blaze"
             />
             <button
               type="submit"
@@ -90,17 +117,27 @@ export default function ChatPanel({
         <div className="flex-1 overflow-y-auto">
           {pickerOpen && (
             <div className="border-b-2 border-line p-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-paper/50 px-1 pb-1">Start a conversation</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-paper/50 px-1 pb-1">
+                Start a conversation
+              </p>
               {participants.length === 0 ? (
-                <p className="text-xs text-paper/40 px-1 py-2">No one else in the room</p>
+                <p className="text-xs text-paper/40 px-1 py-2">
+                  No one else in the room
+                </p>
               ) : (
                 participants.map((p) => (
                   <button
                     key={p.nickname}
-                    onClick={() => { setPickerOpen(false); onStartNewDm(p); }}
+                    onClick={() => {
+                      setPickerOpen(false);
+                      onStartNewDm(p);
+                    }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 text-left text-sm text-paper hover:bg-ink"
                   >
-                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: userColor(p.nickname) }} />
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: userColor(p.nickname) }}
+                    />
                     <span className="truncate">{p.nickname}</span>
                   </button>
                 ))
@@ -108,7 +145,9 @@ export default function ChatPanel({
             </div>
           )}
           {threads.length === 0 ? (
-            <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-6 px-3">No conversations yet</p>
+            <p className="text-xs text-paper/40 uppercase tracking-widest text-center py-6 px-3">
+              No conversations yet
+            </p>
           ) : (
             threads.map((t) => {
               const unread = unreadByPeer[t.peerUid] || 0;
@@ -119,18 +158,26 @@ export default function ChatPanel({
                   onClick={() => onOpenThread(t.peerUid)}
                   className="w-full flex items-center gap-2 px-3 py-2.5 text-left border-b border-line/50 hover:bg-ink"
                 >
-                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: userColor(t.nickname) }} />
+                  <span
+                    className="w-3 h-3 rounded-full shrink-0"
+                    style={{ backgroundColor: userColor(t.nickname) }}
+                  />
                   <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-bold text-paper truncate">{t.nickname}</span>
+                    <span className="block text-sm font-bold text-paper truncate">
+                      {t.nickname}
+                    </span>
                     {last && (
-                      <span className={`block text-xs truncate ${last.mine ? 'text-paper/40' : 'text-paper/60'}`}>
-                        {last.mine ? 'You: ' : ''}{last.text}
+                      <span
+                        className={`block text-xs truncate ${last.mine ? "text-paper/40" : "text-paper/60"}`}
+                      >
+                        {last.mine ? "You: " : ""}
+                        {last.text}
                       </span>
                     )}
                   </span>
                   {unread > 0 && (
                     <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-paper text-[10px] font-bold flex items-center justify-center">
-                      {unread > 99 ? '99+' : unread}
+                      {unread > 99 ? "99+" : unread}
                     </span>
                   )}
                 </button>
