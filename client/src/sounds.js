@@ -15,6 +15,13 @@
 //   2. unlockAudio() must be called SYNCHRONOUSLY inside the gesture handler,
 //      before any await. JoinForm's login fetch is an await, so priming after
 //      it would fall outside the gesture and be ignored.
+//
+// Cache busting: the mp3s live in public/, so Vite copies them verbatim and the
+// URL is identical on every build. Cloudflare (and the browser) then keep
+// serving the pre-deploy bytes for the whole cache TTL, while the JS bundle
+// updates instantly because its filename carries a content hash. Appending the
+// build version makes the URL change per deploy, same as the bundle name does.
+// nginx ignores the query string, so the file still resolves normally.
 
 const SOURCES = {
   room: 'assets/msg_received.mp3',
@@ -25,6 +32,7 @@ const SOURCES = {
 };
 
 const elements = new Map();
+const VERSION = __APP_VERSION__;
 
 for (const [key, src] of Object.entries(SOURCES)) {
   const el = new Audio();
@@ -34,7 +42,7 @@ for (const [key, src] of Object.entries(SOURCES)) {
   el.muted = true;
   el.playsInline = true;
   el.preload = 'auto';
-  el.src = `${import.meta.env.BASE_URL}${src}`;
+  el.src = `${import.meta.env.BASE_URL}${src}?v=${VERSION}`;
   elements.set(key, el);
 }
 
