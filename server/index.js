@@ -266,8 +266,9 @@ app.post('/api/kick', requireUser, (req, res) => {
 });
 
 // ---- WebSocket relay ----
-const participants = new Map(); // Map<WebSocket, { nickname, uid, muted, latency }>
-const uidToSockets = new Map(); // Map<uid, Set<WebSocket>> — one user, many devices
+const participants = new Map(); // Map<WebSocket, { nickname, uid, muted, latency, isAdmin }> — in-room only
+const uidToSockets = new Map(); // Map<uid, Set<WebSocket>> — every authenticated socket
+const authedSockets = new Map(); // Map<WebSocket, { uid, nickname }> — lobby + in-room
 let activeScreenShare = null;   // { nickname, hasAudio, codec } or null
 const MAX_PARTICIPANTS = 5;
 
@@ -281,12 +282,26 @@ function getParticipantList() {
   }));
 }
 
-function broadcast(message, excludeWs = null) {
+// Every user with at least one authenticated socket, deduped by uid.
+function getOnlineList() {
+  const byUid = new Map();
+  for (const { uid, nickname } of authedSockets.values()) byUid.set(uid, nickname);
+  return Array.from(byUid, ([uid, nickname]) => ({ uid, nickname }));
+}
+
+// Lobby-wide: presence, online list, room chat, screen-share announcements.
+function broadcastPresence(message, excludeWs = null) {
+  const data = JSON.stringify(message);
+  for (const ws of authedSockets.keys()) {
+    if (ws !== excludeWs && ws.readyState === 1) ws.send(data);
+  }
+}
+
+// In-room only: speaking, latency, screen frames, and the binary audio relay.
+function broadcastRoom(message, excludeWs = null) {
   const data = JSON.stringify(message);
   for (const [ws] of participants) {
-    if (ws !== excludeWs && ws.readyState === 1) {
-      ws.send(data);
-    }
+    if (ws !== excludeWs && ws.readyState === 1) ws.send(data);
   }
 }
 
@@ -360,7 +375,7 @@ function createServer(port) {
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
 
-    let joined = false;
+    let authed = false;
     let nickname = null;
     let uid = null;
     let isAdmin = false;
@@ -368,7 +383,7 @@ function createServer(port) {
     ws.on('message', (raw, isBinary) => {
       // Binary = audio data. Relay directly with nickname prefix.
       if (isBinary) {
-        if (!joined) return;
+        if (!participants.has(ws)) return;
         const nickBytes = Buffer.from(nickname, 'utf-8');
         const header = Buffer.allocUnsafe(2);
         header.writeUInt16LE(nickBytes.length, 0);
@@ -390,6 +405,7 @@ function createServer(port) {
 
       switch (msg.type) {
         case 'join': {
+          if (authed) return; // one authentication per socket
           if (!msg.token || typeof msg.token !== 'string') {
             ws.send(JSON.stringify({ type: 'error', message: 'token required' }));
             ws.close();
@@ -404,69 +420,27 @@ function createServer(port) {
             }
             nickname = payload.nickname;
             uid = payload.uid;
-            isAdmin = !!user.is_admin;
           } catch {
             ws.send(JSON.stringify({ type: 'error', message: 'invalid token' }));
             ws.close();
             return;
           }
 
-          // An entry with this nickname is either another account (reject)
-          // or a leftover socket of this same account whose connection died
-          // without a close (take over) — refusing those would lock the user
-          // out of their own nickname until the heartbeat reaps it.
-          const stale = [];
-          let takenByOther = false;
-          for (const [peer, p] of participants) {
-            if (p.nickname === nickname) {
-              if (p.uid === uid) stale.push(peer);
-              else takenByOther = true;
-            }
-          }
-          if (takenByOther) {
-            ws.send(
-              JSON.stringify({ type: 'error', message: 'nickname taken' }),
-            );
-            ws.close();
-            return;
-          }
-
-          // Room-full counts ignore the stale sockets this join replaces, so
-          // ghosts can't hold the last seat.
-          if (participants.size - stale.length >= MAX_PARTICIPANTS) {
-            ws.send(JSON.stringify({ type: 'error', message: 'room full' }));
-            ws.close();
-            return;
-          }
-
-          // Drop the replaced sockets before building the participant list —
-          // the joiner must not see its own ghost. Their close handlers find
-          // the entry already gone and stay quiet.
-          if (stale.length) {
-            const set = uidToSockets.get(uid);
-            for (const peer of stale) {
-              participants.delete(peer);
-              if (set) set.delete(peer);
-              peer.terminate();
-            }
-            if (set && set.size === 0) uidToSockets.delete(uid);
-          }
-
-          participants.set(ws, { nickname, uid, muted: false, isAdmin });
-          joined = true;
+          authed = true;
+          authedSockets.set(ws, { uid, nickname });
           if (!uidToSockets.has(uid)) uidToSockets.set(uid, new Set());
           uidToSockets.get(uid).add(ws);
 
-          // Send current participant list to the joiner
-          ws.send(
-            JSON.stringify({
-              type: 'joined',
-              participants: getParticipantList(),
-              screenShare: activeScreenShare, // tell late joiner about active share
-            }),
-          );
+          // Session state. Being here does NOT put the socket in the room —
+          // that is what enter-room does.
+          ws.send(JSON.stringify({
+            type: 'joined',
+            participants: getParticipantList(),
+            online: getOnlineList(),
+            screenShare: activeScreenShare,
+          }));
 
-          // Text chat: full history + read watermarks.
+          // Text chat: full history + read watermarks (unchanged payload).
           ws.send(
             JSON.stringify({
               type: 'chat-state',
@@ -488,46 +462,102 @@ function createServer(port) {
             }),
           );
 
-          // Broadcast new participant to others
-          broadcast({ type: 'user-joined', nickname, uid, isAdmin }, ws);
+          // A user's first socket changes the online list for everyone else.
+          if (uidToSockets.get(uid).size === 1) {
+            broadcastPresence({ type: 'online', users: getOnlineList() }, ws);
+          }
+          break;
+        }
+
+        case 'enter-room': {
+          if (!authed || participants.has(ws)) return;
+
+          // A same-account socket already in the room is a second device (or
+          // a stale one the heartbeat has not reaped). The newer enter wins;
+          // the older socket goes back to the lobby with a notice — it is
+          // not disconnected, and keeps its session and chat.
+          const replaced = [];
+          let takenByOther = false;
+          for (const [peer, p] of participants) {
+            if (p.uid === uid) replaced.push(peer);
+            else if (p.nickname === nickname) takenByOther = true;
+          }
+          if (takenByOther) {
+            ws.send(JSON.stringify({ type: 'room-error', message: 'nickname taken' }));
+            return;
+          }
+          if (participants.size - replaced.length >= MAX_PARTICIPANTS) {
+            ws.send(JSON.stringify({ type: 'room-error', message: 'room full' }));
+            return;
+          }
+
+          const user = findUserById(db, uid);
+          if (!user) { // deleted mid-session
+            ws.send(JSON.stringify({ type: 'room-error', message: 'account deleted' }));
+            ws.close();
+            return;
+          }
+          isAdmin = !!user.is_admin;
+
+          for (const peer of replaced) {
+            peer.send(JSON.stringify({ type: 'kicked', by: null, reason: 'replaced' }));
+            participants.delete(peer);
+          }
+
+          participants.set(ws, { nickname, uid, muted: false, isAdmin });
+
+          ws.send(JSON.stringify({
+            type: 'entered-room',
+            participants: getParticipantList(),
+            screenShare: activeScreenShare,
+          }));
+          broadcastPresence({ type: 'user-joined', nickname, uid, isAdmin }, ws);
+          break;
+        }
+
+        case 'leave-room': {
+          if (!authed || !participants.has(ws)) return;
+          participants.delete(ws);
+          // Exclude the leaver: their client drops itself from the roster.
+          broadcastPresence({ type: 'user-left', nickname }, ws);
           break;
         }
 
         case 'mute': {
-          if (!joined) return;
+          if (!participants.has(ws)) return;
           const p = participants.get(ws);
           if (p) {
             p.muted = !p.muted;
             const eventType = p.muted ? 'user-muted' : 'user-unmuted';
             // Send to all participants (including sender for confirmation)
-            broadcast({ type: eventType, nickname });
+            broadcastPresence({ type: eventType, nickname });
           }
           break;
         }
 
         case 'screen-start': {
-          if (!joined) return;
+          if (!participants.has(ws)) return;
           activeScreenShare = { nickname, hasAudio: !!msg.hasAudio, codec: 'h264' };
-          broadcast({ type: 'screen-started', nickname, hasAudio: !!msg.hasAudio, codec: 'h264' }, ws);
+          broadcastPresence({ type: 'screen-started', nickname, hasAudio: !!msg.hasAudio, codec: 'h264' }, ws);
           break;
         }
 
         case 'screen-stop': {
-          if (!joined) return;
+          if (!participants.has(ws)) return;
           activeScreenShare = null;
-          broadcast({ type: 'screen-stopped', nickname }, ws);
+          broadcastPresence({ type: 'screen-stopped', nickname }, ws);
           break;
         }
 
         case 'screen': {
-          if (!joined) return;
-          broadcast({ type: 'screen', from: nickname, data: msg.data }, ws);
+          if (!participants.has(ws)) return;
+          broadcastRoom({ type: 'screen', from: nickname, data: msg.data }, ws);
           break;
         }
 
         case 'speaking': {
-          if (!joined) return;
-          broadcast({ type: 'speaking', from: nickname }, ws);
+          if (!participants.has(ws)) return;
+          broadcastRoom({ type: 'speaking', from: nickname }, ws);
           break;
         }
 
@@ -537,29 +567,29 @@ function createServer(port) {
         }
 
         case 'latency': {
-          if (!joined) return;
+          if (!participants.has(ws)) return;
           const entry = participants.get(ws);
           if (entry) {
             entry.latency = msg.value;
-            broadcast({ type: 'latency-update', nickname, value: msg.value });
+            broadcastRoom({ type: 'latency-update', nickname, value: msg.value });
           }
           break;
         }
 
         case 'room-chat': {
-          if (!joined) return;
+          if (!authed) return;
           const text = validChatText(msg.text);
           if (!text) {
             ws.send(JSON.stringify({ type: 'chat-error', message: 'message must be 1-1000 characters' }));
             return;
           }
           const row = insertRoomMessage(db, { uid, nickname, text });
-          broadcast({ type: 'room-chat-message', id: row.id, uid, nickname, text, created_at: row.created_at });
+          broadcastPresence({ type: 'room-chat-message', id: row.id, uid, nickname, text, created_at: row.created_at });
           break;
         }
 
         case 'dm-send': {
-          if (!joined) return;
+          if (!authed) return;
           const text = validChatText(msg.text);
           if (!text) {
             ws.send(JSON.stringify({ type: 'chat-error', message: 'message must be 1-1000 characters' }));
@@ -598,7 +628,7 @@ function createServer(port) {
         }
 
         case 'dm-delivered': {
-          if (!joined) return;
+          if (!authed) return;
           const ids = Array.isArray(msg.ids) ? msg.ids.filter((x) => Number.isInteger(x)) : [];
           if (!ids.length) return;
           const updated = markDmDelivered(db, ids);
@@ -612,7 +642,7 @@ function createServer(port) {
         }
 
         case 'dm-read': {
-          if (!joined) return;
+          if (!authed) return;
           const peerUid = Number.isInteger(msg.peer) ? msg.peer : null;
           const lastId = Number.isInteger(msg.lastId) ? msg.lastId : 0;
           if (!peerUid || lastId <= 0) return;
@@ -622,7 +652,7 @@ function createServer(port) {
         }
 
         case 'room-read': {
-          if (!joined) return;
+          if (!authed) return;
           if (!Number.isInteger(msg.lastId) || msg.lastId <= 0) return;
           setRoomWatermark(db, uid, msg.lastId);
           break;
@@ -631,19 +661,11 @@ function createServer(port) {
     });
 
     ws.on('close', () => {
-      if (joined && nickname) {
-        const p = participants.get(ws);
-        if (p) {
-          const set = uidToSockets.get(p.uid);
-          if (set) {
-            set.delete(ws);
-            if (set.size === 0) uidToSockets.delete(p.uid);
-          }
-        }
-        participants.delete(ws);
-        // A reconnect may already have taken this nickname over (that join
-        // removed the old entry, so the lookup above found nothing). Only
-        // announce a departure if nobody holds the nickname now.
+      if (!authed) return;
+
+      if (participants.delete(ws)) {
+        // Departure announced only if nobody else holds the nickname (a
+        // reconnect may have taken it over).
         let stillPresent = false;
         for (const [, q] of participants) {
           if (q.nickname === nickname) {
@@ -651,7 +673,18 @@ function createServer(port) {
             break;
           }
         }
-        if (!stillPresent) broadcast({ type: 'user-left', nickname });
+        if (!stillPresent) broadcastPresence({ type: 'user-left', nickname });
+      }
+
+      authedSockets.delete(ws);
+      const set = uidToSockets.get(uid);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) uidToSockets.delete(uid);
+      }
+      // The online list only changes when a user's last socket is gone.
+      if (!uidToSockets.has(uid)) {
+        broadcastPresence({ type: 'online', users: getOnlineList() });
       }
     });
   });
