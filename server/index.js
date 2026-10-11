@@ -178,11 +178,16 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
 
 // Delete a user; also kick their live connections (the "forgot password" flow).
 app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
-  const deleted = deleteUser(db, Number(req.params.id));
+  const uid = Number(req.params.id);
+  const deleted = deleteUser(db, uid);
   if (!deleted) return res.status(404).json({ error: 'user not found' });
-  for (const [ws, p] of participants) {
-    if (p.nickname === deleted.nickname && ws.readyState === 1) {
-      ws.close();
+  // Close every socket of the account, lobby or in-room: `participants` holds
+  // in-room entries only, so the old nickname scan left lobby sockets — which
+  // are authenticated and can still chat — alive with a deleted account.
+  const sockets = uidToSockets.get(uid);
+  if (sockets) {
+    for (const ws of sockets) {
+      if (ws.readyState === 1) ws.close();
     }
   }
   res.json({ ok: true, nickname: deleted.nickname });
