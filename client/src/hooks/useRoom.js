@@ -574,6 +574,10 @@ export default function useRoom(token) {
     let pumpInterval = null;
     let pipDrawInterval = null;
     let callStarted = false;
+    // Advanced by every start and every stop. An in-flight startCall compares
+    // against it after each await to learn whether it is still the call the
+    // user asked for.
+    let callGeneration = 0;
 
     // Everything call-scoped: mic capture, playback graph, PiP keepalive,
     // wake lock, background-survival listeners. Runs on enter-room, torn
@@ -581,6 +585,7 @@ export default function useRoom(token) {
     async function startCall() {
       if (callStarted) return;
       callStarted = true;
+      const gen = ++callGeneration;
 
       // Android: build the keepalive element and enter PiP while the Join
       // tap's activation is still valid (same reasoning as the old mount).
@@ -591,12 +596,14 @@ export default function useRoom(token) {
 
       await setupAudio();
 
-      // setupAudio awaits the mic prompt. A leave or kick landing while it is
-      // up runs stopCall() first — which finds nothing built yet and returns
-      // early — so undo the graph it has just built instead of resurrecting a
-      // call the user already left (mic hot, audio sent from outside the room).
-      if (!callStarted) {
-        callStarted = true;
+      // setupAudio awaits the mic prompt. A leave, a kick, or a leave
+      // followed by a re-enter runs stopCall() (and possibly a second
+      // startCall) meanwhile, and both advance the generation. This start is
+      // then stale: tear down the graph setupAudio has just built rather than
+      // letting it overwrite a newer call's refs, leak its own capture
+      // context and mic track, or resurrect a call nobody is in.
+      if (gen !== callGeneration) {
+        callStarted = true; // re-arm so stopCall()'s teardown actually runs
         stopCall();
         return;
       }
@@ -636,6 +643,9 @@ export default function useRoom(token) {
     function stopCall() {
       if (!callStarted) return;
       callStarted = false;
+      // Invalidate any in-flight startCall — its graph must not resurrect the
+      // call this teardown just ended.
+      callGeneration++;
 
       // Clear speaking timeouts
       Object.values(speakingTimeoutRef.current).forEach((t) =>
