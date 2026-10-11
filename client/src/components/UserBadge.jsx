@@ -62,7 +62,7 @@ const MoreIcon = () => (
 
 const btnBase = 'w-11 h-11 flex items-center justify-center border-2 border-line shadow-brut-sm transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2';
 
-export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onClickShare }) {
+export default function UserBadge({ participant, variant = 'circle', onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onClickShare, onKick }) {
   const p = participant;
   const color = p.color || '#5865F2';
   const lvl = toLevel(p.audioLevel);
@@ -269,6 +269,19 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
               {ctxVolSlider}%
             </span>
           </div>
+        )}
+
+        {/* Admin-only: canKick is decided in Room from the live participant
+            list (never self, never another admin); the server re-checks it. */}
+        {p.canKick && onKick && (
+          <button
+            onClick={() => { setContextMenu(null); onKick(p); }}
+            className={`w-full text-left text-sm font-bold uppercase tracking-wider border-2 border-transparent hover:border-line hover:bg-ink transition-colors mt-2 text-danger ${
+              contextMenu.touch ? 'px-2 py-3' : 'px-2 py-1.5'
+            }`}
+          >
+            ⛔ Kick from Room
+          </button>
         )}
       </div>
     </>

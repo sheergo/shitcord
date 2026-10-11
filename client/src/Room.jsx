@@ -18,7 +18,7 @@ export default function Room({ token, onLeave }) {
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     getUserVolume, setScreenAudioVolume, audioLevels, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
-    sendJson, setChatHandler, pipActive,
+    sendJson, setChatHandler, pipActive, kickUser,
   } = useRoom(token);
 
   const chat = useChat({ sendJson, setChatHandler, token });
@@ -27,12 +27,16 @@ export default function Room({ token, onLeave }) {
   const [screenVol, setScreenVol] = useState(100);
 
   const participantsMerged = useMemo(() => {
+    // Admins get a kick action on everyone who isn't themselves or an admin
+    // (the server enforces the same rules; this only decides what to show).
+    const iAmAdmin = !!participants.find((p) => p.isLocal)?.isAdmin;
     return participants.map((p) => ({
       ...p,
       color: userColor(p.nickname),
       audioLevel: audioLevels[p.nickname] ?? 0,
       isMuted: p.isLocal ? isMuted : (p.muted || isUserMuted(p.nickname)),
       isDeafened: p.isLocal ? isDeafened : false,
+      canKick: iAmAdmin && !p.isLocal && !p.isAdmin,
     }));
   }, [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
 
@@ -78,6 +82,15 @@ export default function Room({ token, onLeave }) {
   const handleToggleMute = useCallback((p) => {
     p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
+
+  const handleKick = useCallback(async (p) => {
+    if (!window.confirm(`Kick ${p.nickname} from the room?`)) return;
+    try {
+      await kickUser(p.uid);
+    } catch (err) {
+      window.alert(err.message || 'Kick failed');
+    }
+  }, [kickUser]);
 
   const handleSetUserVolume = useCallback((nickname, vol) => {
     setUserVolume(nickname, vol);
@@ -226,6 +239,20 @@ export default function Room({ token, onLeave }) {
     );
   }
 
+  if (connectionState === 'kicked') {
+    return (
+      <div className="flex items-center justify-center h-full bg-ink p-4">
+        <div className="text-center max-w-sm bg-ink2 border-4 border-danger shadow-brut p-8">
+          <p className="font-display text-lg text-danger mb-2">KICKED FROM ROOM</p>
+          <p className="text-paper/60 text-sm mb-6">{connectionError} — you can log back in and rejoin.</p>
+          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
+            Back to login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (connectionState === 'disconnected') {
     return (
       <div className="flex items-center justify-center h-full bg-ink p-4">
@@ -321,6 +348,7 @@ export default function Room({ token, onLeave }) {
             isUserMuted={isUserMuted}
             getUserVolume={getUserVolume}
             onToggleShare={handleClickShare}
+            onKick={handleKick}
             screenAudioVolume={screenVol}
             onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
           >
@@ -336,6 +364,7 @@ export default function Room({ token, onLeave }) {
             isUserMuted={isUserMuted}
             getUserVolume={getUserVolume}
             onClickShare={handleClickShare}
+            onKick={handleKick}
           />
         )}
 

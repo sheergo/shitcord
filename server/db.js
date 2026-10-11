@@ -9,7 +9,8 @@ function openDb(dbPath) {
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
       nickname      TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
-      created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      is_admin      INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS invite_codes (
       code       TEXT PRIMARY KEY,
@@ -50,6 +51,12 @@ function openDb(dbPath) {
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  // Databases created before admin roles existed keep their users table as
+  // is — CREATE TABLE IF NOT EXISTS would not add the column — so backfill.
+  const userCols = db.pragma('table_info(users)');
+  if (!userCols.some((c) => c.name === 'is_admin')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 
@@ -61,7 +68,15 @@ function createUser(db, { nickname, passwordHash }) {
 }
 
 const userRow = (row) =>
-  row ? { id: row.id, nickname: row.nickname, password_hash: row.password_hash, created_at: row.created_at } : null;
+  row
+    ? {
+        id: row.id,
+        nickname: row.nickname,
+        password_hash: row.password_hash,
+        created_at: row.created_at,
+        is_admin: !!row.is_admin,
+      }
+    : null;
 
 function findUserByNickname(db, nickname) {
   return userRow(db.prepare('SELECT * FROM users WHERE nickname = ?').get(nickname));
@@ -80,7 +95,15 @@ function deleteUser(db, id) {
 }
 
 function listUsers(db) {
-  return db.prepare('SELECT id, nickname, created_at FROM users ORDER BY nickname').all();
+  return db
+    .prepare('SELECT id, nickname, created_at, is_admin FROM users ORDER BY nickname')
+    .all()
+    .map((u) => ({ ...u, is_admin: !!u.is_admin }));
+}
+
+function setUserAdmin(db, id, isAdmin) {
+  const res = db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(isAdmin ? 1 : 0, id);
+  return res.changes > 0;
 }
 
 function createInvite(db, code) {
@@ -209,7 +232,7 @@ function listPushSubscriptions(db, uid) {
 
 module.exports = {
   openDb, createUser, findUserByNickname, findUserById, deleteUser,
-  listUsers, createInvite, consumeInvite, listInvites, revokeInvite,
+  listUsers, setUserAdmin, createInvite, consumeInvite, listInvites, revokeInvite,
   insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
   markDmDelivered, setRoomWatermark, getRoomWatermark,
   setDmWatermark, getDmWatermarks,

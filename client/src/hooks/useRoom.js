@@ -105,6 +105,7 @@ export default function useRoom(token) {
 
   useEffect(() => {
     let cancelled = false;
+    let kickedByServer = false;
 
     // Android: build the keepalive element and enter PiP right now, while
     // the join tap's user activation is still valid. PiP entry requires a
@@ -248,6 +249,7 @@ export default function useRoom(token) {
             uid: p.uid ?? null,
             muted: p.muted,
             latency: p.latency || null,
+            isAdmin: p.isAdmin === true,
             isLocal: p.nickname === nicknameRef.current,
             isSpeaking: false,
           }));
@@ -259,6 +261,7 @@ export default function useRoom(token) {
               uid: null,
               muted: false,
               latency: null,
+              isAdmin: false,
               isLocal: true,
               isSpeaking: false,
             });
@@ -314,6 +317,7 @@ export default function useRoom(token) {
               uid: msg.uid ?? null,
               muted: false,
               latency: null,
+              isAdmin: msg.isAdmin === true,
               isLocal: false,
               isSpeaking: false,
             });
@@ -487,6 +491,15 @@ export default function useRoom(token) {
           break;
         }
 
+        case 'kicked': {
+          // Server is about to close the socket — flag it so onclose doesn't
+          // overwrite this with the generic 'disconnected' screen.
+          kickedByServer = true;
+          setConnectionError(`Removed by ${msg.by || 'an admin'}`);
+          setConnectionState('kicked');
+          break;
+        }
+
         case 'pong': {
           const rtt = Date.now() - msg.timestamp;
           latencyRef.current = rtt;
@@ -526,7 +539,7 @@ export default function useRoom(token) {
     };
 
     ws.onclose = () => {
-      if (!cancelled) {
+      if (!cancelled && !kickedByServer) {
         setConnectionState('disconnected');
       }
     };
@@ -1547,6 +1560,20 @@ export default function useRoom(token) {
         if (chatHandlerRef.current === handler) chatHandlerRef.current = null;
       };
     }, []),
+    kickUser: useCallback(async (uid) => {
+      const res = await fetch('/api/kick', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ uid }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'kick failed');
+      }
+    }, [token]),
     screenTrack,
     isSharingScreen,
     startScreenShare,

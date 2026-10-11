@@ -83,6 +83,17 @@ export default function AdminPanel({ onBack }) {
     await refresh();
   };
 
+  const handleToggleAdmin = async (user) => {
+    const makeAdmin = !user.is_admin;
+    if (makeAdmin && !window.confirm(`Make ${user.nickname} an admin? They'll be able to kick people from the room.`)) return;
+    await fetch(`/api/admin/users/${user.id}/admin`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ isAdmin: makeAdmin }),
+    });
+    await refresh();
+  };
+
   const copy = async (text, label) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -192,10 +203,22 @@ export default function AdminPanel({ onBack }) {
           <ul className="space-y-1">
             {users.map((u) => (
               <li key={u.id} className="flex items-center justify-between gap-2 bg-ink border-2 border-line px-3 py-2">
-                <span className="text-sm font-bold uppercase tracking-wide text-paper">{u.nickname}</span>
-                <button onClick={() => handleDeleteUser(u)} className="text-[11px] font-bold uppercase tracking-wider text-danger hover:underline">
-                  Delete
-                </button>
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="text-sm font-bold uppercase tracking-wide text-paper truncate">{u.nickname}</span>
+                  {u.is_admin && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-ink bg-blaze px-1.5 py-0.5 border border-line shrink-0">
+                      Admin
+                    </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-3 shrink-0">
+                  <button onClick={() => handleToggleAdmin(u)} className="text-[11px] font-bold uppercase tracking-wider text-electric hover:underline">
+                    {u.is_admin ? 'Revoke admin' : 'Make admin'}
+                  </button>
+                  <button onClick={() => handleDeleteUser(u)} className="text-[11px] font-bold uppercase tracking-wider text-danger hover:underline">
+                    Delete
+                  </button>
+                </span>
               </li>
             ))}
           </ul>

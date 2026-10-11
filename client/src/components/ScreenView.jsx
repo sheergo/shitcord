@@ -1,7 +1,7 @@
 import UserBadge from './UserBadge';
 import { useState } from 'react';
 
-export default function ScreenView({ participants, onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onToggleShare, screenAudioVolume, onScreenAudioVolumeChange, children }) {
+export default function ScreenView({ participants, onToggleMute, onToggleDeafen, onSetUserVolume, onToggleUserMute, isUserMuted, getUserVolume, onToggleShare, onKick, screenAudioVolume, onScreenAudioVolumeChange, children }) {
   const [volumeOpen, setVolumeOpen] = useState(false);
 
   return (
@@ -20,6 +20,7 @@ export default function ScreenView({ participants, onToggleMute, onToggleDeafen,
             isUserMuted={isUserMuted}
             getUserVolume={getUserVolume}
             onClickShare={onToggleShare}
+            onKick={onKick}
           />
         ))}
       </div>

@@ -4,6 +4,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const {
   openDb, createUser, findUserByNickname, findUserById, deleteUser, listUsers,
+  setUserAdmin,
   createInvite, consumeInvite, listInvites, revokeInvite,
   insertRoomMessage, insertDmMessage, listRoomMessages, listDmThreads,
   markDmDelivered, setRoomWatermark, getRoomWatermark,
@@ -187,6 +188,19 @@ app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
   res.json({ ok: true, nickname: deleted.nickname });
 });
 
+// Grant or revoke in-room admin powers (kick). Dashboard-only action — the
+// power itself is checked against the DB on every use, never from the token.
+app.post('/api/admin/users/:id/admin', requireAdmin, (req, res) => {
+  const { isAdmin } = req.body || {};
+  if (typeof isAdmin !== 'boolean') {
+    return res.status(400).json({ error: 'isAdmin must be a boolean' });
+  }
+  const user = findUserById(db, Number(req.params.id));
+  if (!user) return res.status(404).json({ error: 'user not found' });
+  setUserAdmin(db, user.id, isAdmin);
+  res.json({ ok: true, nickname: user.nickname, isAdmin });
+});
+
 // ---- Push ----
 // Unauthenticated by design: the VAPID public key is public, and the client
 // needs it before it can subscribe.
@@ -217,6 +231,40 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
+// POST /api/kick — an in-room admin removes another user from the room.
+// Acts on the live WebSocket relay below: the target's sockets get a
+// 'kicked' notice and are closed (not banned — they can rejoin).
+app.post('/api/kick', requireUser, (req, res) => {
+  const caller = findUserById(db, req.uid);
+  if (!caller || !caller.is_admin) {
+    return res.status(403).json({ error: 'admin only' });
+  }
+  const targetUid = Number((req.body || {}).uid);
+  if (!Number.isInteger(targetUid) || targetUid <= 0) {
+    return res.status(400).json({ error: 'uid is required' });
+  }
+  if (targetUid === req.uid) {
+    return res.status(400).json({ error: 'you cannot kick yourself' });
+  }
+  const target = findUserById(db, targetUid);
+  if (!target) return res.status(404).json({ error: 'no such user' });
+  if (target.is_admin) {
+    return res.status(403).json({ error: 'admins cannot kick admins' });
+  }
+
+  const sockets = uidToSockets.get(targetUid);
+  if (sockets) {
+    for (const sock of sockets) {
+      if (sock.readyState === 1) {
+        // Sent before close(): ws flushes queued frames before the handshake.
+        sock.send(JSON.stringify({ type: 'kicked', by: caller.nickname }));
+        sock.close();
+      }
+    }
+  }
+  res.json({ ok: true, nickname: target.nickname });
+});
+
 // ---- WebSocket relay ----
 const participants = new Map(); // Map<WebSocket, { nickname, uid, muted, latency }>
 const uidToSockets = new Map(); // Map<uid, Set<WebSocket>> — one user, many devices
@@ -229,6 +277,7 @@ function getParticipantList() {
     uid: p.uid,
     muted: p.muted,
     latency: p.latency || null,
+    isAdmin: !!p.isAdmin,
   }));
 }
 
@@ -287,10 +336,34 @@ function createServer(port) {
 
   const wss = new WebSocketServer({ server });
 
+  // A dropped network (phone sleeps, signal dies) leaves the connection
+  // half-open: no FIN arrives, so 'close' never fires and the participant
+  // stays in the room forever — holding their nickname and a seat, so every
+  // rejoin with that account is rejected. Ping on a fixed beat; a client
+  // that misses one beat is gone, and terminate() fires its 'close'.
+  const HEARTBEAT_MS = Number(process.env.WS_HEARTBEAT_MS) || 30_000;
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, HEARTBEAT_MS);
+  heartbeat.unref(); // never keep the process alive by itself
+  wss.on('close', () => clearInterval(heartbeat));
+
   wss.on('connection', (ws) => {
+    // Browsers answer protocol pings themselves — no client code needed.
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+
     let joined = false;
     let nickname = null;
     let uid = null;
+    let isAdmin = false;
 
     ws.on('message', (raw, isBinary) => {
       // Binary = audio data. Relay directly with nickname prefix.
@@ -325,35 +398,61 @@ function createServer(port) {
 
           try {
             const payload = verifyToken(msg.token);
-            if (!payload || !payload.uid || !findUserById(db, payload.uid)) {
+            const user = payload && payload.uid ? findUserById(db, payload.uid) : null;
+            if (!user) {
               throw new Error('invalid or deleted user');
             }
             nickname = payload.nickname;
             uid = payload.uid;
+            isAdmin = !!user.is_admin;
           } catch {
             ws.send(JSON.stringify({ type: 'error', message: 'invalid token' }));
             ws.close();
             return;
           }
 
-          if (participants.size >= MAX_PARTICIPANTS) {
+          // An entry with this nickname is either another account (reject)
+          // or a leftover socket of this same account whose connection died
+          // without a close (take over) — refusing those would lock the user
+          // out of their own nickname until the heartbeat reaps it.
+          const stale = [];
+          let takenByOther = false;
+          for (const [peer, p] of participants) {
+            if (p.nickname === nickname) {
+              if (p.uid === uid) stale.push(peer);
+              else takenByOther = true;
+            }
+          }
+          if (takenByOther) {
+            ws.send(
+              JSON.stringify({ type: 'error', message: 'nickname taken' }),
+            );
+            ws.close();
+            return;
+          }
+
+          // Room-full counts ignore the stale sockets this join replaces, so
+          // ghosts can't hold the last seat.
+          if (participants.size - stale.length >= MAX_PARTICIPANTS) {
             ws.send(JSON.stringify({ type: 'error', message: 'room full' }));
             ws.close();
             return;
           }
 
-          // Reject duplicate nicknames
-          for (const [, p] of participants) {
-            if (p.nickname === nickname) {
-              ws.send(
-                JSON.stringify({ type: 'error', message: 'nickname taken' }),
-              );
-              ws.close();
-              return;
+          // Drop the replaced sockets before building the participant list —
+          // the joiner must not see its own ghost. Their close handlers find
+          // the entry already gone and stay quiet.
+          if (stale.length) {
+            const set = uidToSockets.get(uid);
+            for (const peer of stale) {
+              participants.delete(peer);
+              if (set) set.delete(peer);
+              peer.terminate();
             }
+            if (set && set.size === 0) uidToSockets.delete(uid);
           }
 
-          participants.set(ws, { nickname, uid, muted: false });
+          participants.set(ws, { nickname, uid, muted: false, isAdmin });
           joined = true;
           if (!uidToSockets.has(uid)) uidToSockets.set(uid, new Set());
           uidToSockets.get(uid).add(ws);
@@ -390,7 +489,7 @@ function createServer(port) {
           );
 
           // Broadcast new participant to others
-          broadcast({ type: 'user-joined', nickname, uid }, ws);
+          broadcast({ type: 'user-joined', nickname, uid, isAdmin }, ws);
           break;
         }
 
@@ -542,7 +641,17 @@ function createServer(port) {
           }
         }
         participants.delete(ws);
-        broadcast({ type: 'user-left', nickname });
+        // A reconnect may already have taken this nickname over (that join
+        // removed the old entry, so the lookup above found nothing). Only
+        // announce a departure if nobody holds the nickname now.
+        let stillPresent = false;
+        for (const [, q] of participants) {
+          if (q.nickname === nickname) {
+            stillPresent = true;
+            break;
+          }
+        }
+        if (!stillPresent) broadcast({ type: 'user-left', nickname });
       }
     });
   });
