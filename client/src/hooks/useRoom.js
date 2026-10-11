@@ -25,8 +25,15 @@ export default function useRoom(token) {
   // Android only: whether the keepalive PiP window is currently up. Drives
   // the "the floating window keeps your call alive" banner when it isn't.
   const [pipActive, setPipActive] = useState(false);
+  const [inRoom, setInRoom] = useState(false);
+  const [roomError, setRoomError] = useState(null);
+  const [online, setOnline] = useState([]);
+  const [notice, setNotice] = useState(null);
   const latencyRef = useRef(null);
 
+  // Assigned inside the ws effect; lets leaveVoice — which lives outside it —
+  // tear the call down.
+  const stopCallRef = useRef(null);
   const wsRef = useRef(null);
   const chatHandlerRef = useRef(null);
   const nicknameRef = useRef(null);
@@ -105,19 +112,6 @@ export default function useRoom(token) {
 
   useEffect(() => {
     let cancelled = false;
-    let kickedByServer = false;
-
-    // Android: build the keepalive element and enter PiP right now, while
-    // the join tap's user activation is still valid. PiP entry requires a
-    // gesture, and everything below (mic request, socket, first audio) is
-    // async — by the time the element used to be built the activation had
-    // long expired, which is why this had to be a manual button.
-    // The element is created with a video-only canvas track here; the call
-    // audio is added to the same element later (see getPlaybackCtx).
-    if (isAndroidRef.current) {
-      ensureKeepAliveElement();
-      enterKeepAlivePiP();
-    }
 
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -129,6 +123,66 @@ export default function useRoom(token) {
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'join', token }));
     };
+
+    // Build the participant list from a roster payload ('joined' carries the
+    // online list too, 'entered-room' just the room). Shared so both paths
+    // stay identical.
+    function applyRoster(msg) {
+      const list = msg.participants.map((p) => ({
+        nickname: p.nickname,
+        uid: p.uid ?? null,
+        muted: p.muted,
+        latency: p.latency || null,
+        isAdmin: p.isAdmin === true,
+        isLocal: p.nickname === nicknameRef.current,
+        isSpeaking: false,
+      }));
+      // Ensure self is in list
+      if (!list.find((p) => p.isLocal)) {
+        list.push({
+          nickname: nicknameRef.current,
+          uid: null,
+          muted: false,
+          latency: null,
+          isAdmin: false,
+          isLocal: true,
+          isSpeaking: false,
+        });
+      }
+
+      // One Opus decoder per remote speaker — sharing one decoder across
+      // streams corrupts codec state (the 3+ participant crackle).
+      for (const p of list) {
+        if (!p.isLocal) ensureUserDecoder(p.nickname).catch(() => {});
+      }
+
+      // Handle active screen share for late joiners
+      let next = list;
+      if (msg.screenShare) {
+        const ss = msg.screenShare;
+        // Mark sharing participant
+        next = list.map((p) => ({ ...p, isSharing: p.nickname === ss.nickname }));
+        setScreenTrack({ dataUrl: null, from: ss.nickname, hasAudio: !!ss.hasAudio, codec: ss.codec || 'jpeg' });
+
+        // Set up H.264 decoder — deferred until config arrives if needed
+        if (ss.codec === 'h264' && isH264Supported()) {
+          screenCodecRef.current = 'h264';
+          if (screenDescRef.current) {
+            if (screenH264DecoderRef.current) {
+              screenH264DecoderRef.current.close();
+            }
+            screenH264DecoderRef.current = createH264Decoder((frame) => {
+              if (screenVideoHandlerRef.current) {
+                screenVideoHandlerRef.current.renderFrame(frame);
+              }
+              frame.close();
+            }, screenDescRef.current);
+          }
+        }
+      }
+      participantsRef.current = next;
+      setParticipants([...next]);
+    }
 
     ws.onmessage = (event) => {
       if (cancelled) return;
@@ -243,69 +297,41 @@ export default function useRoom(token) {
           } catch {
             // fallback
           }
-
-          const list = msg.participants.map((p) => ({
-            nickname: p.nickname,
-            uid: p.uid ?? null,
-            muted: p.muted,
-            latency: p.latency || null,
-            isAdmin: p.isAdmin === true,
-            isLocal: p.nickname === nicknameRef.current,
-            isSpeaking: false,
-          }));
-
-          // Ensure self is in list
-          if (!list.find((p) => p.isLocal)) {
-            list.push({
-              nickname: nicknameRef.current,
-              uid: null,
-              muted: false,
-              latency: null,
-              isAdmin: false,
-              isLocal: true,
-              isSpeaking: false,
-            });
-          }
-
-          participantsRef.current = list;
-
-          // One Opus decoder per remote speaker — sharing one decoder across
-          // streams corrupts codec state (the 3+ participant crackle).
-          for (const p of list) {
-            if (!p.isLocal) ensureUserDecoder(p.nickname).catch(() => {});
-          }
-
-          // Handle active screen share for late joiners
-          if (msg.screenShare) {
-            const ss = msg.screenShare;
-            // Mark sharing participant
-            const withShare = list.map((p) => ({
-              ...p,
-              isSharing: p.nickname === ss.nickname,
-            }));
-            participantsRef.current = withShare;
-            setScreenTrack({ dataUrl: null, from: ss.nickname, hasAudio: !!ss.hasAudio, codec: ss.codec || 'jpeg' });
-
-            // Set up H.264 decoder — deferred until config arrives if needed
-            if (ss.codec === 'h264' && isH264Supported()) {
-              screenCodecRef.current = 'h264';
-              if (screenDescRef.current) {
-                if (screenH264DecoderRef.current) {
-                  screenH264DecoderRef.current.close();
-                }
-                screenH264DecoderRef.current = createH264Decoder((frame) => {
-                  if (screenVideoHandlerRef.current) {
-                    screenVideoHandlerRef.current.renderFrame(frame);
-                  }
-                  frame.close();
-                }, screenDescRef.current);
-              }
-            }
-            setParticipants([...withShare]);
-          } else {
-            setParticipants([...list]);
-          }
+          setOnline(msg.online || []);
+          setRoomError(null);
+          setNotice(null);
+          applyRoster(msg);
+          setInRoom(false);
           setConnectionState('connected');
+          break;
+        }
+
+        case 'entered-room': {
+          applyRoster(msg);
+          setInRoom(true);
+          setRoomError(null);
+          startCall();
+          break;
+        }
+
+        case 'room-error': {
+          setRoomError(msg.message);
+          break;
+        }
+
+        case 'kicked': {
+          setNotice(
+            msg.reason === 'replaced'
+              ? 'Signed in from another device'
+              : `Removed by ${msg.by || 'an admin'}`,
+          );
+          stopCallRef.current?.();
+          setInRoom(false);
+          break;
+        }
+
+        case 'online': {
+          setOnline(msg.users || []);
           break;
         }
 
@@ -340,8 +366,9 @@ export default function useRoom(token) {
           participantsRef.current = list;
           setParticipants([...list]);
 
-          // Play leave sound
-          playSound('leave');
+          // Play leave sound (not for our own departure — leaveVoice drops
+          // self locally and there is no user-left for us)
+          if (msg.nickname !== nicknameRef.current) playSound('leave');
 
           // Clean up audio player for this participant
           if (audioPlayersRef.current[msg.nickname]) {
@@ -491,15 +518,6 @@ export default function useRoom(token) {
           break;
         }
 
-        case 'kicked': {
-          // Server is about to close the socket — flag it so onclose doesn't
-          // overwrite this with the generic 'disconnected' screen.
-          kickedByServer = true;
-          setConnectionError(`Removed by ${msg.by || 'an admin'}`);
-          setConnectionState('kicked');
-          break;
-        }
-
         case 'pong': {
           const rtt = Date.now() - msg.timestamp;
           latencyRef.current = rtt;
@@ -539,7 +557,7 @@ export default function useRoom(token) {
     };
 
     ws.onclose = () => {
-      if (!cancelled && !kickedByServer) {
+      if (!cancelled) {
         setConnectionState('disconnected');
       }
     };
@@ -553,6 +571,173 @@ export default function useRoom(token) {
 
     // ---- Audio capture ----
     let speakingInterval = null;
+    let pumpInterval = null;
+    let pipDrawInterval = null;
+    let callStarted = false;
+
+    // Everything call-scoped: mic capture, playback graph, PiP keepalive,
+    // wake lock, background-survival listeners. Runs on enter-room, torn
+    // down on leave-room; the socket and chat live outside it.
+    async function startCall() {
+      if (callStarted) return;
+      callStarted = true;
+
+      // Android: build the keepalive element and enter PiP while the Join
+      // tap's activation is still valid (same reasoning as the old mount).
+      if (isAndroidRef.current) {
+        ensureKeepAliveElement();
+        enterKeepAlivePiP();
+      }
+
+      await setupAudio();
+
+      // setupAudio awaits the mic prompt. A leave or kick landing while it is
+      // up runs stopCall() first — which finds nothing built yet and returns
+      // early — so undo the graph it has just built instead of resurrecting a
+      // call the user already left (mic hot, audio sent from outside the room).
+      if (!callStarted) {
+        callStarted = true;
+        stopCall();
+        return;
+      }
+
+      pumpInterval = setInterval(pumpPlayers, 10);
+      pipDrawInterval = setInterval(updateKeepAliveFrame, 500);
+
+      // Declare the call as active media: Android keeps remote-audio
+      // playback alive in the background and shows lock-screen controls.
+      try {
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: 'Shitcord call',
+            artist: 'Voice chat',
+            album: `${participantsRef.current.length} online`,
+          });
+          // Claim the call as an active media session.
+          navigator.mediaSession.playbackState = 'playing';
+          // Lock-screen / headset controls map to the app's mute semantics:
+          // pause = deafen, play = undeafen. Never actually pause playback —
+          // the keepalive element must keep running in the background.
+          navigator.mediaSession.setActionHandler('play', () => {
+            if (isDeafenedRef.current) toggleDeafen();
+          });
+          navigator.mediaSession.setActionHandler('pause', () => {
+            if (!isDeafenedRef.current) toggleDeafen();
+          });
+          navigator.mediaSession.setActionHandler('stop', () => { /* no-op: keep the call alive */ });
+        }
+      } catch { /* ignore */ }
+
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      document.addEventListener('voxroom-enter-pip', enterKeepAlivePiP);
+      acquireWakeLock();
+    }
+
+    function stopCall() {
+      if (!callStarted) return;
+      callStarted = false;
+
+      // Clear speaking timeouts
+      Object.values(speakingTimeoutRef.current).forEach((t) =>
+        clearTimeout(t),
+      );
+      speakingTimeoutRef.current = {};
+
+      if (pumpInterval) clearInterval(pumpInterval);
+      if (pipDrawInterval) clearInterval(pipDrawInterval);
+
+      // Stop speaking interval
+      if (speakingInterval) clearInterval(speakingInterval);
+
+      // Clear remote audio players (gain nodes disconnect when ctx closes)
+      audioPlayersRef.current = {};
+
+      // Stop microphone
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+
+      // Close audio context
+      if (audioContextRef.current) {
+        try {
+          audioContextRef.current.close();
+        } catch {
+          // ignore
+        }
+        audioContextRef.current = null;
+      }
+
+      // Clear screen audio players
+      screenAudioPlayersRef.current = {};
+
+      // Android keepalive <video> element teardown — remove before the
+      // context it plays from closes.
+      if (keepAliveElRef.current) {
+        try { keepAliveElRef.current.remove(); } catch { /* ignore */ }
+        keepAliveElRef.current = null;
+      }
+      mediaDestRef.current = null;
+      mediaTapRef.current = null;
+      keepAliveCtx2dRef.current = null;
+
+      // Close shared playback context (one for all remote + screen audio)
+      if (playbackCtxRef.current) {
+        try { playbackCtxRef.current.close(); } catch { /* ignore */ }
+        playbackCtxRef.current = null;
+      }
+
+      // Stop H.264 encoder
+      if (screenH264EncoderRef.current) {
+        try { screenH264EncoderRef.current.stop(); } catch { /* ignore */ }
+        screenH264EncoderRef.current = null;
+      }
+      // Close H.264 decoder
+      if (screenH264DecoderRef.current) {
+        try { screenH264DecoderRef.current.close(); } catch { /* ignore */ }
+        screenH264DecoderRef.current = null;
+      }
+      screenCodecRef.current = null;
+
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+      }
+      if (screenAudioWorkletRef.current) {
+        try { screenAudioWorkletRef.current.disconnect(); } catch { /* ignore */ }
+        screenAudioWorkletRef.current = null;
+      }
+      if (screenAudioCtxRef.current) {
+        try { screenAudioCtxRef.current.close(); } catch { /* ignore */ }
+        screenAudioCtxRef.current = null;
+      }
+
+      // Free Opus + RNNoise WASM
+      try { freeOpus(); } catch { /* ignore */ }
+      try { freeScreenOpus(); } catch { /* ignore */ }
+      try { freeScreenOpusDecoder(); } catch { /* ignore */ }
+      try { freeRnnoise(); } catch { /* ignore */ }
+
+      // Mobile background-survival teardown
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('voxroom-enter-pip', enterKeepAlivePiP);
+      if (wakeLock) {
+        try { wakeLock.release(); } catch { /* ignore */ }
+        wakeLock = null;
+      }
+      try {
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = 'none';
+          navigator.mediaSession.setActionHandler('play', null);
+          navigator.mediaSession.setActionHandler('pause', null);
+          navigator.mediaSession.setActionHandler('stop', null);
+          navigator.mediaSession.setActionHandler('enterpictureinpicture', null);
+        }
+      } catch { /* ignore */ }
+      micGraphRef.current = null;
+    }
+
     async function setupAudio() {
       try {
         // Init Opus WASM codec + RNNoise WASM
@@ -714,8 +899,6 @@ export default function useRoom(token) {
         }
       }
     }
-
-    setupAudio();
 
     // ---- Ping / latency measurement ----
     const pingInterval = setInterval(() => {
@@ -945,8 +1128,6 @@ export default function useRoom(token) {
       }
     }
 
-    const pumpInterval = setInterval(pumpPlayers, 10);
-
     // PiP window: redraw the frame with the current loudest speaker, drawn
     // in that speaker's colour. Square (160x160) keeps the window small.
     function drawKeepAliveFrame(cctx, text, color) {
@@ -993,7 +1174,6 @@ export default function useRoom(token) {
     // alone freezes the frame on whatever was last drawn. The audio path
     // drives the same update (see maybeUpdateKeepAliveFrame), and packets
     // keep arriving in the background because staying alive is the point.
-    const pipDrawInterval = setInterval(updateKeepAliveFrame, 500);
     let lastPipDraw = 0;
     function maybeUpdateKeepAliveFrame() {
       const now = Date.now();
@@ -1073,30 +1253,6 @@ export default function useRoom(token) {
         .catch(() => { /* unsupported or denied — ignore */ });
     };
 
-    // Declare the call as active media: Android keeps remote-audio
-    // playback alive in the background and shows lock-screen controls.
-    try {
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: 'Shitcord call',
-          artist: 'Voice chat',
-          album: `${participantsRef.current.length} online`,
-        });
-        // Claim the call as an active media session.
-        navigator.mediaSession.playbackState = 'playing';
-        // Lock-screen / headset controls map to the app's mute semantics:
-        // pause = deafen, play = undeafen. Never actually pause playback —
-        // the keepalive element must keep running in the background.
-        navigator.mediaSession.setActionHandler('play', () => {
-          if (isDeafenedRef.current) toggleDeafen();
-        });
-        navigator.mediaSession.setActionHandler('pause', () => {
-          if (!isDeafenedRef.current) toggleDeafen();
-        });
-        navigator.mediaSession.setActionHandler('stop', () => { /* no-op: keep the call alive */ });
-      }
-    } catch { /* ignore */ }
-
     // Mobile browsers suspend AudioContexts and kill the mic track when
     // the tab is hidden. Recover everything when the user comes back.
     async function recoverAfterBackground() {
@@ -1165,97 +1321,17 @@ export default function useRoom(token) {
         // thing this feature exists to prevent.
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    document.addEventListener('voxroom-enter-pip', enterKeepAlivePiP);
-    acquireWakeLock();
+
+    // Reachable from outside the effect (leaveVoice), which cannot call the
+    // hoisted declaration directly.
+    stopCallRef.current = stopCall;
 
     // ---- Cleanup ----
     return () => {
       cancelled = true;
 
-      // Clear speaking timeouts
-      Object.values(speakingTimeoutRef.current).forEach((t) =>
-        clearTimeout(t),
-      );
-      speakingTimeoutRef.current = {};
-
       // Stop ping interval
       if (pingInterval) clearInterval(pingInterval);
-
-      if (pumpInterval) clearInterval(pumpInterval);
-      if (pipDrawInterval) clearInterval(pipDrawInterval);
-
-      // Stop speaking interval
-      if (speakingInterval) clearInterval(speakingInterval);
-
-      // Clear remote audio players (gain nodes disconnect when ctx closes)
-      audioPlayersRef.current = {};
-
-      // Stop microphone
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((t) => t.stop());
-        localStreamRef.current = null;
-      }
-
-      // Close audio context
-      if (audioContextRef.current) {
-        try {
-          audioContextRef.current.close();
-        } catch {
-          // ignore
-        }
-        audioContextRef.current = null;
-      }
-
-      // Clear screen audio players
-      screenAudioPlayersRef.current = {};
-
-      // Android keepalive <video> element teardown — remove before the
-      // context it plays from closes.
-      if (keepAliveElRef.current) {
-        try { keepAliveElRef.current.remove(); } catch { /* ignore */ }
-        keepAliveElRef.current = null;
-      }
-      mediaDestRef.current = null;
-      mediaTapRef.current = null;
-      keepAliveCtx2dRef.current = null;
-
-      // Close shared playback context (one for all remote + screen audio)
-      if (playbackCtxRef.current) {
-        try { playbackCtxRef.current.close(); } catch { /* ignore */ }
-        playbackCtxRef.current = null;
-      }
-
-      // Stop H.264 encoder
-      if (screenH264EncoderRef.current) {
-        try { screenH264EncoderRef.current.stop(); } catch { /* ignore */ }
-        screenH264EncoderRef.current = null;
-      }
-      // Close H.264 decoder
-      if (screenH264DecoderRef.current) {
-        try { screenH264DecoderRef.current.close(); } catch { /* ignore */ }
-        screenH264DecoderRef.current = null;
-      }
-      screenCodecRef.current = null;
-
-      if (screenStreamRef.current) {
-        screenStreamRef.current.getTracks().forEach((t) => t.stop());
-        screenStreamRef.current = null;
-      }
-      if (screenAudioWorkletRef.current) {
-        try { screenAudioWorkletRef.current.disconnect(); } catch { /* ignore */ }
-        screenAudioWorkletRef.current = null;
-      }
-      if (screenAudioCtxRef.current) {
-        try { screenAudioCtxRef.current.close(); } catch { /* ignore */ }
-        screenAudioCtxRef.current = null;
-      }
-
-      // Free Opus + RNNoise WASM
-      try { freeOpus(); } catch { /* ignore */ }
-      try { freeScreenOpus(); } catch { /* ignore */ }
-      try { freeScreenOpusDecoder(); } catch { /* ignore */ }
-      try { freeRnnoise(); } catch { /* ignore */ }
 
       // Close WebSocket
       if (
@@ -1265,24 +1341,8 @@ export default function useRoom(token) {
         ws.close();
       }
 
-      // Mobile background-survival teardown
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      document.removeEventListener('voxroom-enter-pip', enterKeepAlivePiP);
-      if (wakeLock) {
-        try { wakeLock.release(); } catch { /* ignore */ }
-        wakeLock = null;
-      }
-      try {
-        if ('mediaSession' in navigator) {
-          navigator.mediaSession.metadata = null;
-          navigator.mediaSession.playbackState = 'none';
-          navigator.mediaSession.setActionHandler('play', null);
-          navigator.mediaSession.setActionHandler('pause', null);
-          navigator.mediaSession.setActionHandler('stop', null);
-          navigator.mediaSession.setActionHandler('enterpictureinpicture', null);
-        }
-      } catch { /* ignore */ }
-      micGraphRef.current = null;
+      // Unmount always tears the call down too (no-op when already left).
+      stopCall();
     };
   }, [token]);
 
@@ -1375,11 +1435,31 @@ export default function useRoom(token) {
     });
   }, []);
 
-  const leaveRoom = useCallback(() => {
+  const endSession = useCallback(() => {
     if (wsRef.current) {
       wsRef.current.close();
     }
   }, []);
+
+  const enterRoom = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'enter-room' }));
+    }
+  }, []);
+
+  const leaveVoice = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'leave-room' }));
+    }
+    stopCallRef.current?.();
+    setInRoom(false);
+    // The server excludes us from our own user-left; drop self locally.
+    const list = participantsRef.current.filter((p) => !p.isLocal);
+    participantsRef.current = list;
+    setParticipants([...list]);
+  }, []);
+
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   const startScreenShare = useCallback(async () => {
     try {
@@ -1548,7 +1628,14 @@ export default function useRoom(token) {
     toggleMute,
     connectionState,
     connectionError,
-    leaveRoom,
+    inRoom,
+    roomError,
+    online,
+    notice,
+    dismissNotice,
+    enterRoom,
+    leaveVoice,
+    endSession,
     sendJson: useCallback((obj) => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify(obj));

@@ -14,7 +14,8 @@ import { pushSupport, enablePush, syncExistingSubscription } from './push';
 export default function Room({ token, onLeave }) {
   const {
     participants, isMuted, toggleMute, connectionState, connectionError,
-    leaveRoom, screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
+    inRoom, enterRoom, endSession,
+    screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     getUserVolume, setScreenAudioVolume, audioLevels, voiceStats, screenStats,
     setScreenVideoHandler, setScreenAudioEnabled,
@@ -22,6 +23,16 @@ export default function Room({ token, onLeave }) {
   } = useRoom(token);
 
   const chat = useChat({ sendJson, setChatHandler, token });
+
+  // TEMPORARY (removed in the lobby UI task): auto-enter the room once the
+  // session connects, preserving today's login-into-the-call behaviour.
+  const autoEnteredRef = useRef(false);
+  useEffect(() => {
+    if (connectionState === 'connected' && !inRoom && !autoEnteredRef.current) {
+      autoEnteredRef.current = true;
+      enterRoom();
+    }
+  }, [connectionState, inRoom, enterRoom]);
 
   const [viewingShare, setViewingShare] = useState(null);
   const [screenVol, setScreenVol] = useState(100);
@@ -78,7 +89,7 @@ export default function Room({ token, onLeave }) {
     isSharingScreen ? stopScreenShare() : startScreenShare();
   }, [isSharingScreen, startScreenShare, stopScreenShare]);
 
-  const handleLeave = useCallback(() => { leaveRoom(); onLeave(); }, [leaveRoom, onLeave]);
+  const handleLeave = useCallback(() => { endSession(); onLeave(); }, [endSession, onLeave]);
   const handleToggleMute = useCallback((p) => {
     p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
@@ -231,20 +242,6 @@ export default function Room({ token, onLeave }) {
         <div className="text-center max-w-sm bg-ink2 border-4 border-danger shadow-brut p-8">
           <p className="font-display text-lg text-danger mb-2">CONNECTION FAILED</p>
           <p className="text-paper/60 text-sm mb-6">{connectionError}</p>
-          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
-            Back to login
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (connectionState === 'kicked') {
-    return (
-      <div className="flex items-center justify-center h-full bg-ink p-4">
-        <div className="text-center max-w-sm bg-ink2 border-4 border-danger shadow-brut p-8">
-          <p className="font-display text-lg text-danger mb-2">KICKED FROM ROOM</p>
-          <p className="text-paper/60 text-sm mb-6">{connectionError} — you can log back in and rejoin.</p>
           <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
             Back to login
           </button>
