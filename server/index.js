@@ -237,8 +237,8 @@ app.get('/api/health', (_req, res) => {
 });
 
 // POST /api/kick — an in-room admin removes another user from the room.
-// Acts on the live WebSocket relay below: the target's sockets get a
-// 'kicked' notice and are closed (not banned — they can rejoin).
+// Acts on the live WebSocket relay below: the target's in-room sockets get a
+// 'kicked' notice and drop back to the lobby, socket still open (not banned).
 app.post('/api/kick', requireUser, (req, res) => {
   const caller = findUserById(db, req.uid);
   if (!caller || !caller.is_admin) {
@@ -258,15 +258,22 @@ app.post('/api/kick', requireUser, (req, res) => {
   }
 
   const sockets = uidToSockets.get(targetUid);
+  let kicked = 0;
   if (sockets) {
     for (const sock of sockets) {
-      if (sock.readyState === 1) {
-        // Sent before close(): ws flushes queued frames before the handshake.
-        sock.send(JSON.stringify({ type: 'kicked', by: caller.nickname }));
-        sock.close();
+      if (participants.has(sock) && sock.readyState === 1) {
+        sock.send(JSON.stringify({ type: 'kicked', by: caller.nickname, reason: 'admin' }));
+        participants.delete(sock);
+        kicked += 1;
       }
     }
   }
+  if (!kicked) {
+    return res.status(400).json({ error: 'not in the room' });
+  }
+  // Everyone (the kicked socket included) sees the roster shrink; the kicked
+  // client flips to the lobby from its own 'kicked' message.
+  broadcastPresence({ type: 'user-left', nickname: target.nickname });
   res.json({ ok: true, nickname: target.nickname });
 });
 
