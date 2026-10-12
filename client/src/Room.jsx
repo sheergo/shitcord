@@ -12,6 +12,24 @@ import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
 import { pushSupport, enablePush, syncExistingSubscription } from './push';
 
+// The local user's nickname, from the JWT payload. This is the same technique
+// useChat uses for its own identity (its helper is module-private), and it is
+// the reliable marker here: the roster's `isLocal` entry is pruned by
+// leaveVoice and only restored on the next roster snapshot, so a user sitting
+// in the lobby after "Leave room" no longer has one to read.
+function nicknameFromToken(token) {
+  try {
+    // JWT payloads are base64url — normalize before atob (atob mishandles -/_)
+    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    // Decode as UTF-8 so non-ASCII nicknames survive (atob yields latin1).
+    return JSON.parse(
+      new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))),
+    ).nickname;
+  } catch {
+    return null;
+  }
+}
+
 export default function Room({ token, onLeave }) {
   const {
     participants, isMuted, toggleMute, connectionState, connectionError,
@@ -47,6 +65,11 @@ export default function Room({ token, onLeave }) {
   // grid needs them there), but a lobby user is NOT in the room — the lobby
   // card, its count and its room-full gate must see only the occupants.
   const roomOccupants = participants.filter((p) => !p.isLocal);
+  // The hook's online list holds every authenticated socket — us included. The
+  // DM picker must not offer a conversation with ourselves: startNewDm would
+  // build a self-thread whose every send the server rejects.
+  const selfNickname = useMemo(() => nicknameFromToken(token), [token]);
+  const otherOnline = online.filter((u) => u.nickname !== selfNickname);
   // The lobby card only needs the sharer's name; the flag itself rides on the
   // roster (server roster + screen-started/-stopped).
   const screenSharer = participants.find((p) => p.isSharing);
@@ -396,7 +419,7 @@ export default function Room({ token, onLeave }) {
           roomUnread={chat.unreadRoom}
           threads={chat.threads}
           unreadByPeer={chat.unreadByPeer}
-          participants={online}
+          participants={otherOnline}
           activePeer={chat.activePeer}
           onOpenThread={chat.openThread}
           onBack={chat.backToList}
