@@ -90,7 +90,14 @@ export function freeScreenOpusDecoder() {
  * repeatedly — concurrent calls share one creation promise.
  */
 export function ensureUserDecoder(nickname) {
-  if (userDecoders.has(nickname)) return userDecoders.get(nickname);
+  // Always a promise. The cache-hit path used to return the decoder object
+  // itself while the miss path returned a promise, and callers do
+  // `ensureUserDecoder(n).catch(...)` — so a second call for an
+  // already-cached speaker threw "…catch is not a function". Inside
+  // applyRoster that exception killed the whole entered-room handler: the
+  // joiner never flipped into the room (they were served by the server and
+  // visible to everyone else, but their own UI stayed in the lobby).
+  if (userDecoders.has(nickname)) return Promise.resolve(userDecoders.get(nickname));
   if (userDecoderPromises.has(nickname)) return userDecoderPromises.get(nickname);
 
   const p = createDecoder({ channels: 1, sampleRate: 48000 })

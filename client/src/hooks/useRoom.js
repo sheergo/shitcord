@@ -151,9 +151,15 @@ export default function useRoom(token) {
       }
 
       // One Opus decoder per remote speaker — sharing one decoder across
-      // streams corrupts codec state (the 3+ participant crackle).
+      // streams corrupts codec state (the 3+ participant crackle). A decoder
+      // that fails to start must never take the roster update (or the
+      // caller's state flip) down with it.
       for (const p of list) {
-        if (!p.isLocal) ensureUserDecoder(p.nickname).catch(() => {});
+        if (!p.isLocal) {
+          try {
+            ensureUserDecoder(p.nickname).catch(() => {});
+          } catch { /* non-fatal: that speaker's audio starts on the next attempt */ }
+        }
       }
 
       // Handle active screen share for late joiners
