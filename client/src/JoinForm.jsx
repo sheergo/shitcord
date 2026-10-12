@@ -127,7 +127,7 @@ export default function JoinForm({ onJoin, onAdmin }) {
           disabled={loading}
           className="w-full py-3 bg-electric text-paper font-bold uppercase tracking-wider text-base border-4 border-line shadow-brut hover:brightness-110 disabled:opacity-50 active:translate-x-2 active:translate-y-2 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
         >
-          {loading ? 'Working...' : isRegister ? 'Create account & join' : 'Join room'}
+          {loading ? 'Working...' : isRegister ? 'Create account & join' : 'Log in'}
         </button>
 
         {onAdmin && (
