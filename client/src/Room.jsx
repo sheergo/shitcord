@@ -338,9 +338,11 @@ export default function Room({ token, onLeave }) {
               ✕ Close stream
             </button>
           )}
+          {/* Stats are call-only (spec §4): the lobby gets no toggle, so no
+              handler there. SettingsMenu omits the button when it is absent. */}
           <SettingsMenu
             showStats={showStats}
-            onToggleStats={() => setShowStats((v) => !v)}
+            onToggleStats={inRoom ? () => setShowStats((v) => !v) : null}
             pushApplicable={pushState === 'ready' && pushSubscribed === false}
             pushBusy={pushBusy}
             onEnablePush={handleEnablePush}
@@ -446,7 +448,7 @@ export default function Room({ token, onLeave }) {
       </div>
 
       <StatsPanel voiceStats={voiceStats} screenStats={screenStats}
-        visible={showStats} onToggle={() => setShowStats((v) => !v)} />
+        visible={inRoom && showStats} onToggle={() => setShowStats((v) => !v)} />
     </div>
   );
 }

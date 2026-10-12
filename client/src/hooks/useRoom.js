@@ -559,6 +559,10 @@ export default function useRoom(token) {
     ws.onclose = () => {
       if (!cancelled) {
         setConnectionState('disconnected');
+        // Transport loss ends the call. Nothing else tears audio down on this
+        // path (only a leave, a kick or unmount does), so without this the
+        // mic stays live behind the CALL INTERRUPTED screen until logout.
+        stopCallRef.current?.();
       }
     };
 
@@ -709,6 +713,12 @@ export default function useRoom(token) {
         screenH264DecoderRef.current = null;
       }
       screenCodecRef.current = null;
+      // Drop the AVC config with the decoder it belongs to. It is a ref, so it
+      // outlives the call: applyRoster rebuilds the decoder from whatever is
+      // still here on the next enter-room, and a stale config from the last
+      // share would seed it with the wrong description until the new sharer's
+      // next config packet (~3 s of garbage).
+      screenDescRef.current = null;
 
       if (screenStreamRef.current) {
         screenStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -749,16 +759,23 @@ export default function useRoom(token) {
       micGraphRef.current = null;
     }
 
-    // `gen` is the caller's generation. Every await below is a staleness
-    // point: if a leave, a kick or a newer start landed meanwhile, this run
-    // must release what IT acquired and return without writing another shared
-    // slot — writing late would overwrite (and orphan, with an unstoppable
-    // live mic) a call that is already running.
+    // `gen` is the caller's generation. The awaits below are staleness points:
+    // if a leave, a kick or a newer start landed meanwhile, this run must
+    // release what IT acquired and return without writing another shared slot
+    // — writing late would overwrite (and orphan, with an unstoppable live
+    // mic) a call that is already running. The two WASM inits are the
+    // exception: they acquire nothing and hold no shared slot, so they need no
+    // guard of their own — but the check directly after them does, because
+    // getUserMedia is what raises the mic prompt.
     async function setupAudio(gen) {
       try {
         // Init Opus WASM codec + RNNoise WASM
         await initOpus();
         await initRnnoise();
+
+        // Nothing of ours exists yet, so a stale run can just stop — but it
+        // must stop here, or a call the user already left pops a mic prompt.
+        if (cancelled || gen !== callGeneration) return;
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -801,7 +818,15 @@ export default function useRoom(token) {
         await audioCtx.audioWorklet.addModule('/opus-worklet.js');
         if (cancelled || gen !== callGeneration) {
           stream.getTracks().forEach((t) => t.stop());
-          try { audioCtx.close(); } catch { /* ignore */ }
+          // A stale run means stopCall() already ran — only it and startCall
+          // bump the generation, and it closed this context and cleared the
+          // slot. close() on an already-closed context rejects, and a rejected
+          // promise is not something the sync catch below can swallow, so only
+          // close what this run still owns.
+          if (audioContextRef.current === audioCtx) {
+            audioContextRef.current = null;
+            try { audioCtx.close(); } catch { /* ignore */ }
+          }
           return;
         }
         const workletNode = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
@@ -918,8 +943,27 @@ export default function useRoom(token) {
           s.screenBytesWindow = 0;
         }, 200);
       } catch (err) {
-        if (!cancelled) {
-          setConnectionError('Microphone access denied');
+        // The call could not start — typically a mic that is denied or blocked.
+        // There is no in-call surface for this: connectionError only renders on
+        // the connection-error screen, which needs connectionState 'error', so
+        // setting it here left the user sitting in the full call UI, hearing
+        // others, unheard, with no message — and Leave → Join silently repeated
+        // it. Do the leave-room dance instead, so the reason lands in the
+        // lobby's roomError where the user actually is.
+        // Only the CURRENT call may do this. A stale run (a leave or a kick
+        // raced it, or a newer start owns the call) has nothing to report and
+        // must stay mute — this is also what keeps a denied mic after leaving
+        // from setting any error at all.
+        if (!cancelled && gen === callGeneration) {
+          setRoomError('Microphone access denied');
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'leave-room' }));
+          }
+          setInRoom(false);
+          // Bumps callGeneration, so startCall's post-await guard sees the
+          // mismatch: it re-arms callStarted and runs one more (idempotent)
+          // teardown pass over the empty slots this catch left behind.
+          stopCall();
         }
       }
     }
@@ -1468,7 +1512,11 @@ export default function useRoom(token) {
   const enterRoom = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'enter-room' }));
+      return;
     }
+    // Without this the send is a silent no-op and the Join button just looks
+    // dead. The lobby renders roomError, which is where the user is looking.
+    setRoomError('Connection lost — reload to rejoin');
   }, []);
 
   const leaveVoice = useCallback(() => {
@@ -1477,6 +1525,10 @@ export default function useRoom(token) {
     }
     stopCallRef.current?.();
     setInRoom(false);
+    // A kick notice ("Removed by …") describes the visit it happened on.
+    // entered-room clears roomError but not notice, so without this the next
+    // voluntary Leave brings the old notice back to the lobby.
+    setNotice(null);
     // The server excludes us from our own user-left; drop self locally.
     const list = participantsRef.current.filter((p) => !p.isLocal);
     participantsRef.current = list;

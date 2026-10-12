@@ -212,6 +212,13 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
       {contextMenu.touch && (
         <div className="fixed inset-0 z-40 bg-black/60" onClick={() => setContextMenu(null)} />
       )}
+      {/* Desktop popup only: the touch variant is a bottom sheet and takes no
+          top clamp. Clamp against the tallest shape this menu takes — an admin
+          menu with the Kick row, whose two long labels ("Unmute Voice", "Kick
+          from Room") can wrap at the popup's min width: border 4 + py-2 16 +
+          header 20 + mb-2 8 + mute 56 + mb-2 8 + volume row 16 + kick 56 +
+          mt-2 8 ≈ 192. 240 covers that, the 8px hard shadow, and font-metric
+          variance. */}
       <div
         ref={menuRef}
         className={
@@ -219,7 +226,7 @@ export default function UserBadge({ participant, variant = 'circle', onToggleMut
             ? 'fixed bottom-0 left-0 right-0 z-50 bg-ink2 border-t-4 border-line shadow-brut px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
             : 'fixed z-50 bg-ink2 border-2 border-line shadow-brut py-2 px-3 min-w-[190px]'
         }
-        style={contextMenu.touch ? undefined : { left: Math.min(contextMenu.x, window.innerWidth - 210), top: Math.min(contextMenu.y, window.innerHeight - 190) }}
+        style={contextMenu.touch ? undefined : { left: Math.min(contextMenu.x, window.innerWidth - 210), top: Math.min(contextMenu.y, window.innerHeight - 240) }}
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <p className="text-sm font-bold uppercase tracking-wider text-paper truncate">

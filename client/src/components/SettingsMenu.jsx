@@ -40,13 +40,17 @@ export default function SettingsMenu({
 
       {open && (
         <div className="absolute right-0 top-full mt-1 z-50 w-60 bg-ink2 border-4 border-line shadow-brut p-3 flex flex-col gap-3">
-          <button
-            onClick={onToggleStats}
-            aria-pressed={showStats}
-            className="w-full text-left px-2 py-1.5 text-xs font-bold uppercase tracking-wider text-paper/80 hover:text-paper border-2 border-line bg-ink"
-          >
-            📊 {showStats ? 'Hide stats' : 'Show stats'}
-          </button>
+          {/* Stats are call-only (spec §4) — Room omits onToggleStats outside
+              the room, so the button simply isn't offered in the lobby. */}
+          {onToggleStats && (
+            <button
+              onClick={onToggleStats}
+              aria-pressed={showStats}
+              className="w-full text-left px-2 py-1.5 text-xs font-bold uppercase tracking-wider text-paper/80 hover:text-paper border-2 border-line bg-ink"
+            >
+              📊 {showStats ? 'Hide stats' : 'Show stats'}
+            </button>
+          )}
 
           {pushApplicable && (
             <button
