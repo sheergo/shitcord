@@ -4,6 +4,7 @@ import UserGrid from './components/UserGrid';
 import ScreenView from './components/ScreenView';
 import StreamPane from './components/StreamPane';
 import BottomBar from './components/BottomBar';
+import Lobby from './components/Lobby';
 import StatsPanel from './StatsPanel';
 import ChatDock from './components/ChatDock';
 import SettingsMenu from './components/SettingsMenu';
@@ -14,7 +15,8 @@ import { pushSupport, enablePush, syncExistingSubscription } from './push';
 export default function Room({ token, onLeave }) {
   const {
     participants, isMuted, toggleMute, connectionState, connectionError,
-    inRoom, enterRoom, endSession,
+    inRoom, enterRoom, leaveVoice, endSession,
+    roomError, notice, dismissNotice, online,
     screenTrack, isSharingScreen, startScreenShare, stopScreenShare,
     setRemoteVolume, isDeafened, toggleDeafen, setUserVolume, toggleUserMute, isUserMuted,
     getUserVolume, setScreenAudioVolume, audioLevels, voiceStats, screenStats,
@@ -23,16 +25,6 @@ export default function Room({ token, onLeave }) {
   } = useRoom(token);
 
   const chat = useChat({ sendJson, setChatHandler, token });
-
-  // TEMPORARY (removed in the lobby UI task): auto-enter the room once the
-  // session connects, preserving today's login-into-the-call behaviour.
-  const autoEnteredRef = useRef(false);
-  useEffect(() => {
-    if (connectionState === 'connected' && !inRoom && !autoEnteredRef.current) {
-      autoEnteredRef.current = true;
-      enterRoom();
-    }
-  }, [connectionState, inRoom, enterRoom]);
 
   const [viewingShare, setViewingShare] = useState(null);
   const [screenVol, setScreenVol] = useState(100);
@@ -50,6 +42,15 @@ export default function Room({ token, onLeave }) {
       canKick: iAmAdmin && !p.isLocal && !p.isAdmin,
     }));
   }, [participants, audioLevels, isMuted, isDeafened, isUserMuted]);
+
+  // The hook keeps the local user in the roster in both states (the in-room
+  // grid needs them there), but a lobby user is NOT in the room — the lobby
+  // card, its count and its room-full gate must see only the occupants.
+  const roomOccupants = participants.filter((p) => !p.isLocal);
+  // The lobby card only needs the sharer's name; the flag itself rides on the
+  // roster (server roster + screen-started/-stopped).
+  const screenSharer = participants.find((p) => p.isSharing);
+  const activeScreenShare = screenSharer ? { nickname: screenSharer.nickname } : null;
 
   const handleStreamPaneRef = useCallback((node) => {
     if (node?.canvas) {
@@ -89,7 +90,11 @@ export default function Room({ token, onLeave }) {
     isSharingScreen ? stopScreenShare() : startScreenShare();
   }, [isSharingScreen, startScreenShare, stopScreenShare]);
 
-  const handleLeave = useCallback(() => { endSession(); onLeave(); }, [endSession, onLeave]);
+  // Full teardown — the error/disconnected screens' buttons and the settings
+  // menu's "Log out" both leave the app entirely.
+  const handleLogOut = useCallback(() => { endSession(); onLeave(); }, [endSession, onLeave]);
+  // The bottom bar's Leave: drop the call, stay signed in in the lobby.
+  const handleLeaveRoom = useCallback(() => { leaveVoice(); }, [leaveVoice]);
   const handleToggleMute = useCallback((p) => {
     p.isLocal ? toggleMute() : toggleUserMute(p.nickname);
   }, [toggleMute, toggleUserMute]);
@@ -206,6 +211,9 @@ export default function Room({ token, onLeave }) {
     // Other mobile: warn once after the first hide while in the room.
     // (Hiding while still connecting never rendered the banner before.)
     if (connectionState !== 'connected') return;
+    // Connected no longer means in the call: a hide while sitting in the lobby
+    // must not burn the one-time warning the call needs.
+    if (!inRoom) return;
     function onVis() {
       if (document.visibilityState === 'hidden' && !bgWarnedRef.current) {
         bgWarnedRef.current = true;
@@ -214,7 +222,7 @@ export default function Room({ token, onLeave }) {
     }
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, [canKeepAlivePiP, connectionState]);
+  }, [canKeepAlivePiP, connectionState, inRoom]);
   useEffect(() => {
     if (pipActive) setBgDismissed(false);
   }, [pipActive]);
@@ -242,7 +250,7 @@ export default function Room({ token, onLeave }) {
         <div className="text-center max-w-sm bg-ink2 border-4 border-danger shadow-brut p-8">
           <p className="font-display text-lg text-danger mb-2">CONNECTION FAILED</p>
           <p className="text-paper/60 text-sm mb-6">{connectionError}</p>
-          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
+          <button onClick={handleLogOut} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
             Back to login
           </button>
         </div>
@@ -259,7 +267,7 @@ export default function Room({ token, onLeave }) {
             The connection dropped — likely because this tab was in the background.
             Mobile browsers pause calls while hidden; keep this tab open during calls.
           </p>
-          <button onClick={handleLeave} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
+          <button onClick={handleLogOut} className="px-6 py-2.5 bg-electric text-paper font-bold uppercase tracking-wider border-4 border-line shadow-brut-sm active:translate-x-1 active:translate-y-1 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
             Rejoin room
           </button>
         </div>
@@ -269,7 +277,7 @@ export default function Room({ token, onLeave }) {
 
   return (
     <div className="flex flex-col h-full bg-ink">
-      {showBanner && (
+      {inRoom && showBanner && (
         <div className="flex items-center justify-between gap-3 bg-blaze text-ink border-b-4 border-line px-4 py-2">
           <p className="text-xs sm:text-sm font-bold uppercase tracking-wide leading-snug">
             {showPipWarning
@@ -302,7 +310,7 @@ export default function Room({ token, onLeave }) {
           <span className="font-display text-lg sm:text-xl text-paper">💩 SHITCORD</span>
         </div>
         <div className="flex items-center gap-2">
-          {hasScreenShare && (
+          {inRoom && hasScreenShare && (
             <button onClick={handleCloseStream} className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink border-2 border-line shadow-brut-sm hover:border-blaze hover:text-blaze active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100 focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2">
               ✕ Close stream
             </button>
@@ -313,6 +321,7 @@ export default function Room({ token, onLeave }) {
             pushApplicable={pushState === 'ready' && pushSubscribed === false}
             pushBusy={pushBusy}
             onEnablePush={handleEnablePush}
+            onLogOut={handleLogOut}
           />
         </div>
       </div>
@@ -335,33 +344,45 @@ export default function Room({ token, onLeave }) {
       )}
 
       <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
-        {hasScreenShare ? (
-          <ScreenView
-            participants={participantsMerged}
-            onToggleMute={handleToggleMute}
-            onToggleDeafen={toggleDeafen}
-            onSetUserVolume={handleSetUserVolume}
-            onToggleUserMute={toggleUserMute}
-            isUserMuted={isUserMuted}
-            getUserVolume={getUserVolume}
-            onToggleShare={handleClickShare}
-            onKick={handleKick}
-            screenAudioVolume={screenVol}
-            onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
-          >
-            <StreamPane ref={handleStreamPaneRef} dataUrl={screenTrack?.dataUrl || null} />
-          </ScreenView>
+        {inRoom ? (
+          hasScreenShare ? (
+            <ScreenView
+              participants={participantsMerged}
+              onToggleMute={handleToggleMute}
+              onToggleDeafen={toggleDeafen}
+              onSetUserVolume={handleSetUserVolume}
+              onToggleUserMute={toggleUserMute}
+              isUserMuted={isUserMuted}
+              getUserVolume={getUserVolume}
+              onToggleShare={handleClickShare}
+              onKick={handleKick}
+              screenAudioVolume={screenVol}
+              onScreenAudioVolumeChange={(v) => { setScreenVol(v); setScreenAudioVolume(v / 100); }}
+            >
+              <StreamPane ref={handleStreamPaneRef} dataUrl={screenTrack?.dataUrl || null} />
+            </ScreenView>
+          ) : (
+            <UserGrid
+              participants={participantsMerged}
+              onToggleMute={handleToggleMute}
+              onToggleDeafen={toggleDeafen}
+              onSetUserVolume={handleSetUserVolume}
+              onToggleUserMute={toggleUserMute}
+              isUserMuted={isUserMuted}
+              getUserVolume={getUserVolume}
+              onClickShare={handleClickShare}
+              onKick={handleKick}
+            />
+          )
         ) : (
-          <UserGrid
-            participants={participantsMerged}
-            onToggleMute={handleToggleMute}
-            onToggleDeafen={toggleDeafen}
-            onSetUserVolume={handleSetUserVolume}
-            onToggleUserMute={toggleUserMute}
-            isUserMuted={isUserMuted}
-            getUserVolume={getUserVolume}
-            onClickShare={handleClickShare}
-            onKick={handleKick}
+          <Lobby
+            participants={roomOccupants}
+            maxParticipants={5}
+            screenShare={activeScreenShare}
+            roomError={roomError}
+            notice={notice}
+            onJoin={enterRoom}
+            onDismissNotice={dismissNotice}
           />
         )}
 
@@ -375,7 +396,7 @@ export default function Room({ token, onLeave }) {
           roomUnread={chat.unreadRoom}
           threads={chat.threads}
           unreadByPeer={chat.unreadByPeer}
-          participants={participantsMerged.filter((p) => !p.isLocal)}
+          participants={online}
           activePeer={chat.activePeer}
           onOpenThread={chat.openThread}
           onBack={chat.backToList}
@@ -388,12 +409,14 @@ export default function Room({ token, onLeave }) {
         />
       </div>
 
-      <BottomBar
-        isMuted={isMuted} isDeafened={isDeafened} isSharing={isSharingScreen}
-        onToggleMute={toggleMute} onToggleDeafen={toggleDeafen}
-        onShareScreen={handleShareScreen} onLeave={handleLeave}
-        onVolumeChange={(g) => setRemoteVolume(g)}
-      />
+      {inRoom && (
+        <BottomBar
+          isMuted={isMuted} isDeafened={isDeafened} isSharing={isSharingScreen}
+          onToggleMute={toggleMute} onToggleDeafen={toggleDeafen}
+          onShareScreen={handleShareScreen} onLeave={handleLeaveRoom}
+          onVolumeChange={(g) => setRemoteVolume(g)}
+        />
+      )}
 
       <div className="fixed bottom-1 left-2 z-50 pointer-events-none">
         <span className="text-[10px] text-paper/30 select-none font-mono">{__APP_VERSION__}</span>

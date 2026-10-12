@@ -127,11 +127,11 @@ export default function BottomBar({ isMuted, isDeafened, isSharing, onToggleMute
         </div>
       </div>
 
-      {/* Leave — wide, red, separated on the right */}
+      {/* Leave the call (not the session) — wide, red, separated on the right */}
       <button
         onClick={onLeave}
         className="h-11 sm:h-12 px-4 sm:px-5 flex items-center gap-2 bg-danger text-paper border-2 border-line shadow-brut-sm hover:brightness-110 transition-all duration-100 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-blaze focus-visible:outline-offset-2"
-        title="Leave Room"
+        title="Leave room"
       >
         <HangupIcon />
         <span className="text-xs font-bold uppercase tracking-widest">Leave</span>

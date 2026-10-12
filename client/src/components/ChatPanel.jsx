@@ -122,7 +122,7 @@ export default function ChatPanel({
               </p>
               {participants.length === 0 ? (
                 <p className="text-xs text-paper/40 px-1 py-2">
-                  No one else in the room
+                  No one else online
                 </p>
               ) : (
                 participants.map((p) => (

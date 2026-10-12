@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { getSoundVolume, setSoundVolume } from '../sounds';
 
 export default function SettingsMenu({
-  showStats, onToggleStats, pushApplicable, pushBusy, onEnablePush,
+  showStats, onToggleStats, pushApplicable, pushBusy, onEnablePush, onLogOut,
 }) {
   const [open, setOpen] = useState(false);
   const [volume, setVolume] = useState(() => getSoundVolume());
@@ -81,6 +81,15 @@ export default function SettingsMenu({
               className="w-full accent-blaze"
             />
           </label>
+
+          {onLogOut && (
+            <button
+              onClick={() => { setOpen(false); onLogOut(); }}
+              className="w-full text-left text-xs font-bold uppercase tracking-wider text-danger hover:underline px-1 py-1.5"
+            >
+              Log out
+            </button>
+          )}
         </div>
       )}
     </div>
