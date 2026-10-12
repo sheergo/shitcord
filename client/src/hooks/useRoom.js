@@ -594,14 +594,15 @@ export default function useRoom(token) {
         enterKeepAlivePiP();
       }
 
-      await setupAudio();
+      await setupAudio(gen);
 
-      // setupAudio awaits the mic prompt. A leave, a kick, or a leave
-      // followed by a re-enter runs stopCall() (and possibly a second
-      // startCall) meanwhile, and both advance the generation. This start is
-      // then stale: tear down the graph setupAudio has just built rather than
-      // letting it overwrite a newer call's refs, leak its own capture
-      // context and mic track, or resurrect a call nobody is in.
+      // setupAudio awaits the mic prompt and the worklet load, and bails out
+      // of both if this generation went stale meanwhile (releasing its own
+      // stream/ctx). A leave, a kick, or a leave followed by a re-enter runs
+      // stopCall() (and possibly a second startCall) during those awaits, and
+      // both advance the generation. If this start still got as far as
+      // building a graph — or worse, a newer call is live — tear down the
+      // slot holders now rather than letting them be overwritten and orphaned.
       if (gen !== callGeneration) {
         callStarted = true; // re-arm so stopCall()'s teardown actually runs
         stopCall();
@@ -748,7 +749,12 @@ export default function useRoom(token) {
       micGraphRef.current = null;
     }
 
-    async function setupAudio() {
+    // `gen` is the caller's generation. Every await below is a staleness
+    // point: if a leave, a kick or a newer start landed meanwhile, this run
+    // must release what IT acquired and return without writing another shared
+    // slot — writing late would overwrite (and orphan, with an unstoppable
+    // live mic) a call that is already running.
+    async function setupAudio(gen) {
       try {
         // Init Opus WASM codec + RNNoise WASM
         await initOpus();
@@ -762,7 +768,10 @@ export default function useRoom(token) {
             echoCancellation: true,
           },
         });
-        if (cancelled) return;
+        if (cancelled || gen !== callGeneration) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         localStreamRef.current = stream;
 
         const audioCtx = new AudioContext({ sampleRate: 48000 });
@@ -790,6 +799,11 @@ export default function useRoom(token) {
         // Load the AudioWorklet processor from public/.
         // AudioWorklet must be a standalone file — it can't run bundled code.
         await audioCtx.audioWorklet.addModule('/opus-worklet.js');
+        if (cancelled || gen !== callGeneration) {
+          stream.getTracks().forEach((t) => t.stop());
+          try { audioCtx.close(); } catch { /* ignore */ }
+          return;
+        }
         const workletNode = new AudioWorkletNode(audioCtx, 'opus-capture-processor');
         processorRef.current = workletNode;
 
