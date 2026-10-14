@@ -366,26 +366,44 @@ function createServer(port) {
   // A dropped network (phone sleeps, signal dies) leaves the connection
   // half-open: no FIN arrives, so 'close' never fires and the participant
   // stays in the room forever — holding their nickname and a seat, so every
-  // rejoin with that account is rejected. Ping on a fixed beat; a client
-  // that misses one beat is gone, and terminate() fires its 'close'.
+  // rejoin with that account is rejected. Ping on a fixed beat and let
+  // terminate() fire the 'close'.
+  //
+  // Reaping takes MAX_MISSED_BEATS unanswered beats, and anything the client
+  // sends counts as an answer, not just a pong: a phone on a lossy link can
+  // stall for a few seconds behind a TCP retransmit, and one missed beat used
+  // to end its call. A socket that is really gone sends nothing at all, so
+  // the half-open case this exists for is still caught.
   const HEARTBEAT_MS = Number(process.env.WS_HEARTBEAT_MS) || 30_000;
+  const MAX_MISSED_BEATS = 3;
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
-      if (ws.isAlive === false) {
+      if (ws.missedBeats >= MAX_MISSED_BEATS) {
+        const who = authedSockets.get(ws);
+        console.warn(
+          `[ws] heartbeat reaped ${who ? `"${who.nickname}"` : 'an unauthenticated socket'}`
+          + ` after ${Date.now() - ws.lastSeenAt}ms silent (${ws.missedBeats} missed beats)`,
+        );
         ws.terminate();
         continue;
       }
-      ws.isAlive = false;
+      ws.missedBeats += 1;
       ws.ping();
     }
   }, HEARTBEAT_MS);
   heartbeat.unref(); // never keep the process alive by itself
   wss.on('close', () => clearInterval(heartbeat));
 
+  const MAX_BUFFERED_BYTES = (Number(process.env.WS_MAX_BUFFERED_KB) || 512) * 1024;
+
   wss.on('connection', (ws) => {
     // Browsers answer protocol pings themselves — no client code needed.
-    ws.isAlive = true;
-    ws.on('pong', () => { ws.isAlive = true; });
+    const sawLife = () => {
+      ws.missedBeats = 0;
+      ws.lastSeenAt = Date.now();
+    };
+    sawLife();
+    ws.on('pong', sawLife);
 
     let authed = false;
     let nickname = null;
@@ -393,6 +411,10 @@ function createServer(port) {
     let isAdmin = false;
 
     ws.on('message', (raw, isBinary) => {
+      // Audio arrives ~50 times a second, far more often than a pong, and it
+      // proves the same thing.
+      sawLife();
+
       // Binary = audio data. Relay directly with nickname prefix.
       if (isBinary) {
         if (!participants.has(ws)) return;
@@ -401,9 +423,23 @@ function createServer(port) {
         header.writeUInt16LE(nickBytes.length, 0);
         const packet = Buffer.concat([header, nickBytes, raw]);
         for (const [peer] of participants) {
-          if (peer !== ws && peer.readyState === 1) {
-            peer.send(packet);
+          if (peer === ws || peer.readyState !== 1) continue;
+          // A peer whose send buffer is this deep is not keeping up. Voice is
+          // real-time, so the frame is already useless to them by the time it
+          // drains — and queueing it makes the next one later still, until the
+          // session dies of lag. Skipping costs one frame.
+          if (peer.bufferedAmount > MAX_BUFFERED_BYTES) {
+            peer.droppedFrames = (peer.droppedFrames || 0) + 1;
+            continue;
           }
+          if (peer.droppedFrames) {
+            console.warn(
+              `[ws] dropped ${peer.droppedFrames} relayed frames for`
+              + ` "${participants.get(peer).nickname}" while its socket buffer was full`,
+            );
+            peer.droppedFrames = 0;
+          }
+          peer.send(packet);
         }
         return;
       }
