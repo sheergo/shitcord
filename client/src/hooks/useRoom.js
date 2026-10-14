@@ -562,8 +562,18 @@ export default function useRoom(token) {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (!cancelled) {
+        // 1006 is the transport dying without a close handshake — which is
+        // what a server-side terminate() and a real network drop both look
+        // like from here, so this line alone cannot tell them apart. Pair it
+        // with the server's reaping log (same nickname, same second) to see
+        // which one it was; `buffered` says how far behind the uplink was.
+        console.warn(
+          `[ws] closed code=${event.code} clean=${event.wasClean}`
+          + `${event.reason ? ` reason="${event.reason}"` : ''}`
+          + ` buffered=${ws.bufferedAmount}B latency=${latencyRef.current ?? '?'}ms`,
+        );
         setConnectionState('disconnected');
         // Transport loss ends the call. Nothing else tears audio down on this
         // path (only a leave, a kick or unmount does), so without this the
@@ -852,11 +862,31 @@ export default function useRoom(token) {
 
         micGraphRef.current = { source, compressor, analyser };
 
+        // Voice is real-time, so a frame that has to wait behind a stalled
+        // uplink is worthless by the time it drains — and queueing it only
+        // pushes the next one later, until the session drowns in its own
+        // backlog. Dropping is the cheaper loss. The cap is looser than the
+        // screen path's 64 KB because screen video fills this same buffer
+        // legitimately, and voice must not stutter every time it does.
+        const MAX_BUFFERED_BYTES = 256 * 1024;
+        let droppedVoiceFrames = 0;
+
         // Helper: prefix an Opus packet with streamType byte and send.
         // Server prepends [nickLen LE][nickname] and broadcasts to peers.
         // streamType: 0 = mic, 1 = screen audio.
         function sendAudioPacket(opusPacket, streamType) {
           if (ws.readyState !== WebSocket.OPEN) return;
+          if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+            if (droppedVoiceFrames === 0) {
+              console.warn(`[voice] backpressure: dropping mic frames (buffer ${Math.round(ws.bufferedAmount / 1024)} KB)`);
+            }
+            droppedVoiceFrames += 1;
+            return;
+          }
+          if (droppedVoiceFrames > 0) {
+            console.info(`[voice] backpressure eased after dropping ${droppedVoiceFrames} frames`);
+            droppedVoiceFrames = 0;
+          }
           const src = new Uint8Array(opusPacket);
           const out = new Uint8Array(1 + src.length);
           out[0] = streamType;
