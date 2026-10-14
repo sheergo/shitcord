@@ -35,6 +35,13 @@ export default function useRoom(token) {
   // tear the call down.
   const stopCallRef = useRef(null);
   const wsRef = useRef(null);
+  // Whether the user wants to be in the call, so a reconnect knows to walk
+  // back in. Not the `inRoom` state — a reconnect spans renders, and this must
+  // be readable from the handlers the moment the socket closes.
+  const wantRoomRef = useRef(false);
+  // Set by endSession (logout) and by a server rejection: the closes where
+  // retrying would only loop.
+  const deliberateCloseRef = useRef(false);
   const chatHandlerRef = useRef(null);
   const nicknameRef = useRef(null);
   const isMutedRef = useRef(isMuted);
@@ -116,13 +123,105 @@ export default function useRoom(token) {
     // Determine WebSocket URL matching nginx /ws proxy path
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const wsUrl = `${protocol}://${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
-    ws.binaryType = 'arraybuffer';
-    wsRef.current = ws;
 
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'join', token }));
-    };
+    // Rebuilt from scratch on every reconnect. The binding is deliberately
+    // `let`: the mic pump and the ping interval below close over the binding
+    // rather than the socket, so they follow whichever connection is current
+    // without knowing a swap happened.
+    let ws = null;
+    // Both live at hook scope because leaveVoice and endSession sit outside
+    // this effect; reset here so a fresh login starts clean.
+    wantRoomRef.current = false;
+    deliberateCloseRef.current = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer = null;
+    // The server turned us away, so the close that follows is a consequence
+    // and must not overwrite the screen that explains why.
+    let rejectedByServer = false;
+
+    // Retry for ~90s, then hand the user the Rejoin button rather than spin
+    // forever behind a server that is not coming back.
+    const RECONNECT_BASE_MS = 500;
+    const RECONNECT_MAX_MS = 15_000;
+    const RECONNECT_CEILING = 10;
+
+    // Set by endSession (logout) and by a server rejection — the closes where
+    // retrying would only loop.
+    function isDeliberateClose() {
+      return deliberateCloseRef.current;
+    }
+
+    function scheduleReconnect() {
+      if (cancelled || isDeliberateClose()) return;
+      if (reconnectAttempt >= RECONNECT_CEILING) {
+        setConnectionState('disconnected');
+        return;
+      }
+      const capped = Math.min(RECONNECT_BASE_MS * 2 ** reconnectAttempt, RECONNECT_MAX_MS);
+      // Jitter, so a server restart does not bring every client back in step.
+      const delay = capped * (0.8 + Math.random() * 0.4);
+      reconnectAttempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!cancelled) connect();
+      }, delay);
+    }
+
+    function isRetrying() {
+      return reconnectTimer !== null || (ws !== null && ws.readyState === WebSocket.CONNECTING);
+    }
+
+    function connect() {
+      ws = new WebSocket(wsUrl);
+      ws.binaryType = 'arraybuffer';
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'join', token }));
+      };
+
+      ws.onmessage = (event) => handleMessage(ws, event);
+
+      ws.onclose = (event) => {
+        if (cancelled) return;
+
+        // 1006 is the transport dying without a close handshake — which is
+        // what a server-side terminate() and a real network drop both look
+        // like from here, so this line alone cannot tell them apart. Pair it
+        // with the server's reaping log (same nickname, same second) to see
+        // which one it was; `buffered` says how far behind the uplink was.
+        console.warn(
+          `[ws] closed code=${event.code} clean=${event.wasClean}`
+          + `${event.reason ? ` reason="${event.reason}"` : ''}`
+          + ` buffered=${ws.bufferedAmount}B latency=${latencyRef.current ?? '?'}ms`,
+        );
+
+        // Transport loss always ends the call, retry or not. Nothing else
+        // tears audio down on this path, and a reconnect rebuilds the call
+        // from enter-room, so the mic never stays hot behind a dead socket.
+        stopCallRef.current?.();
+
+        if (isDeliberateClose()) {
+          // A refusal already put up the screen that says what happened.
+          if (!rejectedByServer) setConnectionState('disconnected');
+          return;
+        }
+
+        if (reconnectAttempt === 0) {
+          console.warn('[ws] reconnecting — the call will resume on its own');
+        }
+        setConnectionState('reconnecting');
+        scheduleReconnect();
+      };
+
+      ws.onerror = () => {
+        // onclose always follows and decides between retrying and giving up,
+        // so this must not set a state the retry would have to undo.
+        console.warn('[ws] error');
+      };
+    }
+
+    connect();
 
     // Build the participant list from a roster payload ('joined' carries the
     // online list too, 'entered-room' just the room). Shared so both paths
@@ -190,7 +289,10 @@ export default function useRoom(token) {
       setParticipants([...next]);
     }
 
-    ws.onmessage = (event) => {
+    // Takes the socket rather than closing over it: a reconnect swaps the
+    // connection, and the replies in here (the latency echo) must go out on
+    // whichever one is live.
+    function handleMessage(ws, event) {
       if (cancelled) return;
 
       // Binary = [2-byte nickLen LE][nickname UTF-8][streamType 1B][payload]
@@ -307,12 +409,23 @@ export default function useRoom(token) {
           setRoomError(null);
           setNotice(null);
           applyRoster(msg);
-          setInRoom(false);
+          // A completed round trip means the link works again, so the next
+          // drop starts its backoff from the bottom.
+          reconnectAttempt = 0;
+          if (wantRoomRef.current) {
+            // Walk back into the call. Clearing inRoom here first would flash
+            // the lobby for as long as the reply takes, so it is left alone —
+            // entered-room sets it anyway.
+            ws.send(JSON.stringify({ type: 'enter-room' }));
+          } else {
+            setInRoom(false);
+          }
           setConnectionState('connected');
           break;
         }
 
         case 'entered-room': {
+          wantRoomRef.current = true;
           applyRoster(msg);
           setInRoom(true);
           setRoomError(null);
@@ -332,6 +445,8 @@ export default function useRoom(token) {
               : `Removed by ${msg.by || 'an admin'}`,
           );
           stopCallRef.current?.();
+          // Out of the call on purpose — a reconnect must not walk back in.
+          wantRoomRef.current = false;
           setInRoom(false);
           break;
         }
@@ -519,6 +634,10 @@ export default function useRoom(token) {
         }
 
         case 'error': {
+          // The server refuses us and hangs up (bad token, deleted account).
+          // Reconnecting would just be refused again, so stop trying.
+          rejectedByServer = true;
+          deliberateCloseRef.current = true;
           setConnectionState('error');
           setConnectionError(msg.message);
           break;
@@ -560,34 +679,9 @@ export default function useRoom(token) {
           break;
         }
       }
-    };
+    }
 
-    ws.onclose = (event) => {
-      if (!cancelled) {
-        // 1006 is the transport dying without a close handshake — which is
-        // what a server-side terminate() and a real network drop both look
-        // like from here, so this line alone cannot tell them apart. Pair it
-        // with the server's reaping log (same nickname, same second) to see
-        // which one it was; `buffered` says how far behind the uplink was.
-        console.warn(
-          `[ws] closed code=${event.code} clean=${event.wasClean}`
-          + `${event.reason ? ` reason="${event.reason}"` : ''}`
-          + ` buffered=${ws.bufferedAmount}B latency=${latencyRef.current ?? '?'}ms`,
-        );
-        setConnectionState('disconnected');
-        // Transport loss ends the call. Nothing else tears audio down on this
-        // path (only a leave, a kick or unmount does), so without this the
-        // mic stays live behind the CALL INTERRUPTED screen until logout.
-        stopCallRef.current?.();
-      }
-    };
-
-    ws.onerror = () => {
-      if (!cancelled) {
-        setConnectionState('error');
-        setConnectionError('WebSocket connection failed');
-      }
-    };
+    // onopen/onmessage/onclose/onerror are wired per socket inside connect().
 
     // ---- Audio capture ----
     let speakingInterval = null;
@@ -1408,12 +1502,26 @@ export default function useRoom(token) {
         }
       }
 
-      // 3. If the WebSocket died while hidden, surface the disconnected
-      // state so the user can rejoin (onclose may have already done it).
-      if (ws.readyState === WebSocket.CLOSED && !cancelled) {
+      // 3. If the WebSocket died while hidden, surface the disconnected state
+      // so the user can rejoin (onclose may have already done it). Not while a
+      // retry is in flight though: that state is the reconnect's to own, and
+      // overwriting it would offer a Rejoin button over a call coming back.
+      if (ws.readyState === WebSocket.CLOSED && !cancelled && !isRetrying()) {
         setConnectionState('disconnected');
       }
     }
+
+    // The browser knows when the network comes back, which beats waiting out
+    // the rest of a backoff that was only ever guessing.
+    const onOnline = () => {
+      if (cancelled || isDeliberateClose() || ws.readyState === WebSocket.OPEN) return;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        connect();
+      }
+    };
+    window.addEventListener('online', onOnline);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -1436,6 +1544,11 @@ export default function useRoom(token) {
 
       // Stop ping interval
       if (pingInterval) clearInterval(pingInterval);
+
+      // A queued retry would otherwise fire into a dead effect and open a
+      // socket nothing is listening to.
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      window.removeEventListener('online', onOnline);
 
       // Close WebSocket
       if (
@@ -1540,6 +1653,8 @@ export default function useRoom(token) {
   }, []);
 
   const endSession = useCallback(() => {
+    // Logging out: the socket closing here must not be read as a dropped link.
+    deliberateCloseRef.current = true;
     if (wsRef.current) {
       wsRef.current.close();
     }
@@ -1560,6 +1675,8 @@ export default function useRoom(token) {
       wsRef.current.send(JSON.stringify({ type: 'leave-room' }));
     }
     stopCallRef.current?.();
+    // Leaving on purpose: a later reconnect belongs in the lobby, not the call.
+    wantRoomRef.current = false;
     setInRoom(false);
     // A kick notice ("Removed by …") describes the visit it happened on.
     // entered-room clears roomError but not notice, so without this the next

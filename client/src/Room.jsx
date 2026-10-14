@@ -267,6 +267,23 @@ export default function Room({ token, onLeave }) {
     );
   }
 
+  // Retrying on its own. Deliberately not the CALL INTERRUPTED screen: that
+  // one offers a Rejoin button, and pressing it mid-retry would fight the
+  // reconnect the user is already getting for free.
+  if (connectionState === 'reconnecting') {
+    return (
+      <div className="flex items-center justify-center h-full bg-ink p-4">
+        <div className="text-center max-w-sm bg-ink2 border-4 border-blaze shadow-brut px-10 py-8">
+          <div className="animate-spin text-4xl mb-4">🔄</div>
+          <p className="font-display text-lg text-blaze mb-2">RECONNECTING</p>
+          <p className="text-paper/60 text-sm">
+            The connection dropped. The call comes back on its own — no need to do anything.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (connectionState === 'error') {
     return (
       <div className="flex items-center justify-center h-full bg-ink p-4">
