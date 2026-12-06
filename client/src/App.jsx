@@ -2,19 +2,20 @@ import { useState } from 'react';
 import JoinForm from './JoinForm';
 import AdminPanel from './components/AdminPanel';
 import Room from './Room';
+import { getStorage, setStorage, removeStorage } from './utils/storage';
 
 function getStoredToken() {
-  const token = localStorage.getItem('voxroom_token');
+  const token = getStorage('token');
   if (!token) return null;
   try {
     // JWT payloads are base64url — normalize before atob (atob mishandles -/_)
     const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     if (payload.exp * 1000 < Date.now()) {
-      localStorage.removeItem('voxroom_token');
+      removeStorage('token');
       return null;
     }
   } catch {
-    localStorage.removeItem('voxroom_token');
+    removeStorage('token');
     return null;
   }
   return token;
@@ -25,12 +26,12 @@ export default function App() {
   const [showAdmin, setShowAdmin] = useState(false);
 
   const handleJoin = (newToken) => {
-    localStorage.setItem('voxroom_token', newToken);
+    setStorage('token', newToken);
     setToken(newToken);
   };
 
   const handleLeave = () => {
-    localStorage.removeItem('voxroom_token');
+    removeStorage('token');
     setToken(null);
   };
 

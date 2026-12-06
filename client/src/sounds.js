@@ -23,6 +23,8 @@
 // build version makes the URL change per deploy, same as the bundle name does.
 // nginx ignores the query string, so the file still resolves normally.
 
+import { getStorage, setStorage } from './utils/storage';
+
 const SOURCES = {
   room: 'assets/msg_received.mp3',
   dm: 'assets/msg_received_DM.mp3',
@@ -46,13 +48,11 @@ for (const [key, src] of Object.entries(SOURCES)) {
   elements.set(key, el);
 }
 
-const VOLUME_KEY = 'shitcord_sound_volume';
-
 // Read fresh each time rather than cached at import, so two tabs of the app
 // don't disagree about the setting.
 export function getSoundVolume() {
   try {
-    const raw = localStorage.getItem(VOLUME_KEY);
+    const raw = getStorage('sound_volume');
     if (raw === null) return 100;
     const n = Number(raw);
     return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 100;
@@ -63,9 +63,7 @@ export function getSoundVolume() {
 
 export function setSoundVolume(percent) {
   const v = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
-  try {
-    localStorage.setItem(VOLUME_KEY, String(v));
-  } catch { /* private mode — the setting just won't persist */ }
+  setStorage('sound_volume', String(v));
 }
 
 // Play a registered sound. Safe from anywhere — including a WebSocket handler —

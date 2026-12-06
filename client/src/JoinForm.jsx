@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { unlockAudio } from './sounds';
+import { getStorage, setStorage } from './utils/storage';
 
 function getStoredNickname() {
-  return localStorage.getItem('voxroom_nickname') || '';
+  return getStorage('nickname') || '';
 }
 
 export default function JoinForm({ onJoin, onAdmin }) {
@@ -42,7 +43,7 @@ export default function JoinForm({ onJoin, onAdmin }) {
         setError(data.error || 'Connection failed');
         return;
       }
-      localStorage.setItem('voxroom_nickname', nickname.trim() || 'Anonymous');
+      setStorage('nickname', nickname.trim() || 'Anonymous');
       onJoin(data.token);
     } catch {
       setError('Connection failed — is the server running?');

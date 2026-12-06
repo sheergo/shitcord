@@ -4,20 +4,18 @@ import { initRnnoise, denoiseFrame, freeRnnoise } from '../rnnoise';
 import { createH264Encoder, createH264Decoder, isH264Supported } from '../h264';
 import { userColor } from '../utils/userColor';
 import { playSound } from '../sounds';
+import { getStorage, setStorage } from '../utils/storage';
+import { ENTER_PIP_EVENT } from '../utils/events';
 
 export default function useRoom(token) {
   const [participants, setParticipants] = useState([]);
-  const [isMuted, setIsMuted] = useState(() => {
-    try { return localStorage.getItem('voxroom_muted') === 'true'; } catch { return false; }
-  });
+  const [isMuted, setIsMuted] = useState(() => getStorage('muted') === 'true');
   const [connectionState, setConnectionState] = useState('connecting');
   const [connectionError, setConnectionError] = useState(null);
   const [screenTrack, setScreenTrack] = useState(null);
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isDeafened, setIsDeafened] = useState(() => {
-    try { return localStorage.getItem('voxroom_deafened') === 'true'; } catch { return false; }
-  });
+  const [isDeafened, setIsDeafened] = useState(() => getStorage('deafened') === 'true');
   const [audioLevels, setAudioLevels] = useState({});
   const [localMicLevel, setLocalMicLevel] = useState(0);
   const [voiceStats, setVoiceStats] = useState({ packets: 0, kbps: 0, totalMB: 0 });
@@ -88,7 +86,7 @@ export default function useRoom(token) {
   const userVolumeRef = useRef(
     (() => {
       try {
-        const saved = localStorage.getItem('voxroom_user_volumes');
+        const saved = getStorage('user_volumes');
         return saved ? JSON.parse(saved) : {};
       } catch { return {}; }
     })(),
@@ -751,7 +749,7 @@ export default function useRoom(token) {
       } catch { /* ignore */ }
 
       document.addEventListener('visibilitychange', onVisibilityChange);
-      document.addEventListener('voxroom-enter-pip', enterKeepAlivePiP);
+      document.addEventListener(ENTER_PIP_EVENT, enterKeepAlivePiP);
       acquireWakeLock();
     }
 
@@ -851,7 +849,7 @@ export default function useRoom(token) {
 
       // Mobile background-survival teardown
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      document.removeEventListener('voxroom-enter-pip', enterKeepAlivePiP);
+      document.removeEventListener(ENTER_PIP_EVENT, enterKeepAlivePiP);
       if (wakeLock) {
         try { wakeLock.release(); } catch { /* ignore */ }
         wakeLock = null;
@@ -1569,7 +1567,7 @@ export default function useRoom(token) {
     const newMuted = !isMutedRef.current;
     isMutedRef.current = newMuted;
     setIsMuted(newMuted);
-    try { localStorage.setItem('voxroom_muted', String(newMuted)); } catch { /* ignore */ }
+    setStorage('muted', String(newMuted));
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'mute' }));
@@ -1580,7 +1578,7 @@ export default function useRoom(token) {
     const newDeafened = !isDeafenedRef.current;
     isDeafenedRef.current = newDeafened;
     setIsDeafened(newDeafened);
-    try { localStorage.setItem('voxroom_deafened', String(newDeafened)); } catch { /* ignore */ }
+    setStorage('deafened', String(newDeafened));
 
     Object.entries(audioPlayersRef.current).forEach(([nickname, p]) => {
       try {
@@ -1608,7 +1606,7 @@ export default function useRoom(token) {
     }
     userVolumeRef.current[nickname].gain = vol;
     userVolumeRef.current[nickname].muted = false;
-    try { localStorage.setItem('voxroom_user_volumes', JSON.stringify(userVolumeRef.current)); } catch { /* ignore */ }
+    setStorage('user_volumes', JSON.stringify(userVolumeRef.current));
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {
@@ -1624,7 +1622,7 @@ export default function useRoom(token) {
       userVolumeRef.current[nickname] = { gain: 1.0, muted: false };
     }
     userVolumeRef.current[nickname].muted = !userVolumeRef.current[nickname].muted;
-    try { localStorage.setItem('voxroom_user_volumes', JSON.stringify(userVolumeRef.current)); } catch { /* ignore */ }
+    setStorage('user_volumes', JSON.stringify(userVolumeRef.current));
     const player = audioPlayersRef.current[nickname];
     if (player) {
       try {

@@ -11,6 +11,7 @@ import SettingsMenu from './components/SettingsMenu';
 import useChat from './hooks/useChat';
 import { userColor } from './utils/userColor';
 import { pushSupport, enablePush, syncExistingSubscription } from './push';
+import { ENTER_PIP_EVENT } from './utils/events';
 
 // The local user's nickname, from the JWT payload. This is the same technique
 // useChat uses for its own identity (its helper is module-private), and it is
@@ -328,7 +329,7 @@ export default function Room({ token, onLeave }) {
             {showPipWarning && (
               <button
                 onClick={() =>
-                  document.dispatchEvent(new CustomEvent('voxroom-enter-pip'))
+                  document.dispatchEvent(new CustomEvent(ENTER_PIP_EVENT))
                 }
                 className="px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider bg-ink text-paper border-2 border-line shadow-brut-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-all duration-100"
               >
