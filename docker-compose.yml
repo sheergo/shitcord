@@ -1,9 +1,6 @@
 services:
-  voxroom:
-    build:
-      context: .
-      args:
-        VITE_APP_VERSION: "${VITE_APP_VERSION:-dev}"
+  shitcord:
+    build: .
     ports:
       - "9600:9600"
     volumes:

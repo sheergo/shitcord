@@ -1,6 +1,6 @@
 services:
-  voxroom:
-    image: voxroom:latest
+  shitcord:
+    image: shitcord:latest
     ports:
       - "9600:9600"
     volumes:

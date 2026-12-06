@@ -17,11 +17,11 @@ build:
         --build-arg ADMIN_PASSWORD="$ADMIN_PASSWORD" \
         --build-arg JWT_SECRET="$JWT_SECRET" \
         --build-arg APP_ORIGIN="$APP_ORIGIN" \
-        -t voxroom:latest .
-    - docker save voxroom:latest | gzip > voxroom.tar.gz
+        -t shitcord:latest .
+    - docker save shitcord:latest | gzip > shitcord.tar.gz
   artifacts:
     paths:
-      - voxroom.tar.gz
+      - shitcord.tar.gz
     expire_in: 1h
   only:
     - main
@@ -38,18 +38,18 @@ deploy:
   script:
     - |
       echo "==> Sending image to VPS"
-      scp -P 2459 -o StrictHostKeyChecking=accept-new voxroom.tar.gz ${VPS_USER}@${VPS_HOST}:~/shitcord/
+      scp -P 2459 -o StrictHostKeyChecking=accept-new shitcord.tar.gz ${VPS_USER}@${VPS_HOST}:~/shitcord/
       scp -P 2459 -o StrictHostKeyChecking=accept-new docker-compose.vps.yml ${VPS_USER}@${VPS_HOST}:~/shitcord/
 
       echo "==> Loading and restarting on VPS"
       ssh -p 2459 -o StrictHostKeyChecking=accept-new ${VPS_USER}@${VPS_HOST} << 'DEPLOY'
         set -e
         cd ~/shitcord
-        gunzip -f voxroom.tar.gz
-        docker load < voxroom.tar
-        rm voxroom.tar
-        docker-compose -f docker-compose.vps.yml down
-        docker-compose -f docker-compose.vps.yml up -d
+        gunzip -f shitcord.tar.gz
+        docker load < shitcord.tar
+        rm shitcord.tar
+        docker-compose -f docker-compose.vps.yml down --remove-orphans
+        docker-compose -f docker-compose.vps.yml up -d --remove-orphans
         docker-compose -f docker-compose.vps.yml ps
       DEPLOY
 
