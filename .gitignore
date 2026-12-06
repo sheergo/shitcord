@@ -4,7 +4,11 @@ client/dist/
 .env
 .env.local
 .claude/
+.superpowers/
+docs/superpowers/
 ssl/
-livekit/livekit.tar.gz
 data/
 server/data.sqlite
+*.log
+shitcord.tar.gz
+.DS_Store
