@@ -142,6 +142,8 @@ Push is optional. Without VAPID keys the server starts normally and DMs are deli
 npx web-push generate-vapid-keys
 ```
 
+The subscription lifecycle, offline delivery path, and failure handling are documented in [Push notifications](docs/ARCHITECTURE.md#push-notifications).
+
 ## Tests
 
 ```bash

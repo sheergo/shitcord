@@ -201,13 +201,97 @@ SQLite runs in WAL mode. `openDb` creates the schema if missing and backfills `u
 
 ## Push notifications
 
-Push is configured only when `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` are all present and valid. Missing or malformed keys disable push without crashing the server.
+Direct messages are WebSocket-first. `dm-send` writes the message to SQLite and `sendToUid` fans it out to every live socket the recipient has — lobby or room, one device or several. Web Push is a fallback nudge for recipients with **no** live socket, not a second transport: the message is already persisted, and the thread updates when the app next connects. Room chat is never pushed; only DMs invoke `notifyDm`.
 
-- `dm-send` always delivers over the WebSocket to every live socket of the recipient.
-- `notifyDm` sends push only when the recipient has **no** live socket.
-- The payload title is the sender's nickname, the body is truncated to 120 characters, and the tag is `dm-<senderUid>` so rapid messages from one sender replace rather than stack.
-- A push service returning 404/410 marks the subscription dead and deletes it.
-- `public/sw.js` is push-only: it registers `push` and `notificationclick` handlers and deliberately no `fetch` handler. A tap focuses an existing window and posts `open-dm`, or opens `/?dm=<peerUid>` if none exists.
+```mermaid
+sequenceDiagram
+  participant A as Sender
+  participant S as Node relay
+  participant DB as SQLite
+  participant B as Recipient sockets
+  participant P as Push service
+  participant SW as Service worker
+
+  A->>S: dm-send { to, text }
+  S->>DB: INSERT dm_messages
+  S->>B: dm-message (every live device)
+  alt recipient has no live socket
+    S->>DB: list push_subscriptions
+    S->>P: web-push (VAPID, encrypted payload)
+    P->>SW: push event
+    SW->>SW: showNotification()
+  end
+  S->>A: dm-sent
+  B->>S: dm-delivered / dm-read
+```
+
+`notifyDm` is fire-and-forget: the `dm-send` handler does not await the push service. Delivery and read receipts continue over the normal WebSocket path; a notification tap only opens the thread, and the client then sends `dm-delivered` (and `dm-read` once the thread is open).
+
+### Components
+
+| Piece | Where | Responsibility |
+| --- | --- | --- |
+| VAPID bootstrap | `server/index.js` → `server/push.js` | Validate the three VAPID values once at boot; all-or-nothing |
+| Send wrapper | `server/push.js` | Build the DM payload, call `web-push`, classify failures |
+| Subscription routes | `server/index.js` | Serve the public key; upsert/delete subscriptions with a user JWT |
+| Subscription store | `server/db.js` | `push_subscriptions`, unique by endpoint |
+| Capability and opt-in | `client/src/push.js` | Feature detection, permission request, subscribe, launch re-sync |
+| Service worker | `client/public/sw.js` | Render notifications, route clicks; no `fetch` handler |
+| Click and UI wiring | `client/src/Room.jsx`, `client/src/components/SettingsMenu.jsx` | Enable button, iOS/denied hints, deep-link handling |
+
+### Subscription lifecycle
+
+1. **Register the worker.** `client/src/main.jsx` registers `/sw.js` on `load`. Service workers, and therefore push, require a secure context (HTTPS, or `localhost` during development).
+2. **Check support.** `pushSupport()` returns `ready`, `denied`, `ios-install`, or `unsupported`. It checks `serviceWorker`, `PushManager`, and `Notification` separately: Firefox can expose `PushManager` while omitting the `Notification` global, and reading `Notification.permission` would otherwise throw during render.
+3. **Opt in.** Settings shows **Enable notifications** while `pushSupport() === 'ready'` and the browser holds no subscription. `enablePush(token)` requests permission, fetches the VAPID public key from `GET /api/push/key`, calls `pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })`, and POSTs `subscription.toJSON()` to `POST /api/push/subscribe`.
+4. **Upsert.** `endpoint` is unique. Re-subscribing updates `uid`, `p256dh`, and `auth`, so retries and browser endpoint rotation are idempotent.
+5. **Re-sync on launch.** Every Room mount calls `syncExistingSubscription(token)`: if permission is already granted and a subscription exists, it re-POSTs the subscription. This repairs the server row after the browser rotates an endpoint without asking the user again.
+6. **Revoke.** `POST /api/push/unsubscribe` deletes one endpoint; deleting an account deletes all of its subscriptions. The UI exposes enable, not disable.
+7. **Multiple devices.** Every stored endpoint for an account receives a push when the account is offline, so one user can be notified on several devices.
+
+### Payload
+
+`buildDmPayload` emits JSON with a deliberately small contract:
+
+| Field | Value | Purpose |
+| --- | --- | --- |
+| `title` | Sender nickname | Identifies the conversation on the lock screen |
+| `body` | Message text, truncated to 120 characters | Preview without dumping a long message |
+| `tag` | `dm-<senderUid>` | Rapid messages from one sender replace instead of stacking |
+| `data.peer` | Sender nickname | Used by the service worker for routing |
+| `data.peerUid` | Sender account id | Deep link target: `/?dm=<peerUid>` |
+
+`web-push` encrypts the payload for the subscription, so the push service only handles ciphertext and routing metadata. The notification preview can still be visible on the device, so message text should be treated as exposed on the lock screen.
+
+### Click handling
+
+`client/public/sw.js` is push-only: it registers `push` and `notificationclick` and deliberately no `fetch` handler, because the app intercepts no network traffic and a passthrough handler only creates caching pitfalls.
+
+- `push` parses the payload defensively (malformed JSON becomes `{}`), defaults the title to `New message`, and calls `showNotification` with the app icon and badge.
+- `notificationclick` closes the notification and computes `/?dm=<peerUid>`. If a window client exists it posts `{ type: 'open-dm', peerUid }` **before** attempting `focus()` — focus is best-effort and may reject for a backgrounded window, and posting first means a rejected focus cannot swallow the tap. With no window it calls `clients.openWindow(target)`.
+- `Room` handles both paths: it reads the `?dm=` query on mount, opens that thread, and strips the parameter with `history.replaceState`; a `serviceWorker` message listener handles `open-dm` from an existing window. Both call `chat.openThread(peerUid)` and open the chat panel.
+
+### Failure handling
+
+Push must never take down the app or the message path:
+
+| Condition | Behavior |
+| --- | --- |
+| VAPID values missing or invalid | `configurePush` returns `false`; the server boots with `[push] disabled`; `/api/push/key` returns `{ key: null }`; the client keeps the enable control so a later deployment can succeed |
+| Push service returns 404/410 | Subscription is dead; `notifyDm` deletes the row |
+| Any other push error | Logged as `[push] send failed`; the row is kept for a later retry |
+| Browser rotates the endpoint | The next launch's `syncExistingSubscription` upserts the new endpoint |
+| Permission denied | `pushSupport()` returns `denied`; a banner points at browser settings |
+| iOS Safari tab (not installed) | `pushSupport()` returns `ios-install`; the banner explains Add to Home Screen |
+| Insecure origin | Service worker registration fails; push stays unavailable |
+
+### Operational notes
+
+- Push is optional. Without all three VAPID values the server starts normally, and DMs between online users are unaffected. `/api/push/key` is unauthenticated by design — the VAPID public key is public — while subscribe and unsubscribe require the user JWT.
+- Rotating VAPID keys invalidates existing subscriptions: browsers subscribed against the old application server key must subscribe again. Generate a pair with `npx web-push generate-vapid-keys`.
+- nginx serves `/sw.js` with `Cache-Control: no-cache`, so a changed worker is picked up promptly. Because the worker has no `fetch` handler, it does not participate in asset caching.
+- iOS Web Push requires iOS 16.4+ and the app installed on the Home Screen; a Safari tab cannot subscribe. Desktop Chromium/Firefox and Android Chrome support Web Push directly.
+- Tests: `server/push.test.js` covers VAPID validation, the payload contract, and the `ok`/`gone`/`error` classification. `server/index.test.js` covers the key, subscribe, and unsubscribe routes.
 
 ## Authentication and roles
 
